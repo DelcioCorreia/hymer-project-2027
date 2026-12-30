@@ -32,42 +32,27 @@ UI (One UI 9) ──► CamperController (regras de segurança + interlocks)
 
 Consultar o esquema de tipos completo em [state-schema.ts](./references/state-schema.ts).
 
-## 2. Domínios Funcionais
+## 2. Inventário Real e Domínios Funcionais (Hymer Project 2027)
 
-### A. Sistema Elétrico
-- **Bateria de Célula (LiFePO4 / AGM)**:
-  - Telemetria: `socPercent` (%), `voltage` (V), `current` (A, positivo = carga, negativo = descarga), `powerW` (W), `temperatureC` (°C), `estimatedTimeRemainingMin` (min).
-  - Bateria de arranque (motor): tensão (V) apenas em leitura + alerta se `< 12.2V`.
-- **Fontes de Energia**:
-  - **Solar (MPPT)**: potência (W), corrente (A), estado (`off`, `bulk`, `absorption`, `float`).
-  - **Alternador / DC-DC**: potência (W), estado ativo em marcha.
-  - **Rede 230V (*Shore Power*)**: ligada/desligada, limite de amperagem (6A / 10A / 16A), potência de entrada (W).
-- **Saídas e Cargas**:
-  - **Inversor 230V**: `off | on | eco`, potência de saída (W), sobrecarga.
-  - **Circuitos 12V (Relés)**: Bomba de água, Iluminação, Tomadas USB/12V, Auxiliar.
+### A. Sistema Elétrico (Bluetooth BLE)
+- **2× Baterias Redodo LiFePO4 12V 140Ah H190** (`12140BNNH19-A02320` e `12140BNNH19-A02383` — 280Ah totais): SoC % individual e agregado, tensão V, corrente A, potência W, temperatura °C, switch MOSFET e alerta de desequilíbrio (`>= 15%`).
+- **Renogy MPPT 12V 50A DC-DC + Módulo Bluetooth BT-2**: Gestão conjunta de entrada Solar MPPT + Alternador do veículo (até 50A) e leitura da bateria de arranque.
+- **Victron Energy Blue Smart IP22 12V 30A (1 saída, Bluetooth)**: Carregamento 220V com estágios (`Bulk`, `Absorption`, `Float`, `Storage`, `Night`) e perfis (`Li-ion`, `Normal 14.4V`, `High 14.7V`, `Recondition`).
+- **3× Painéis Solares Enjoy Solar ES150-12M10**: 150W cada = **450W pico** (`Vmp 22.51V`, `Imp 6.66A`, `Voc 26.99V`).
 
-### B. Sistema de Frio
-- **Ar Condicionado (AC)**:
-  - Estado: `power`, `mode` (`cool | dry | fan | auto`), `targetTempC` (16–30°C), `fanSpeed` (`auto | low | mid | high | silent`), `ecoLimitW` (limite de consumo quando em bateria/inversor).
-- **Frigorífico 12V / Compressor**:
-  - Estado: `power`, `mode` (`normal | eco | night | boost`), `fridgeTempC`, `freezerTempC`, `doorOpenAlert`.
-- **Ventoinha de Teto (ex.: MaxxFan)**:
-  - Estado: `power`, `direction` (`in | out`), `speedPercent` (10–100%), `lidOpen`, `rainSensorClosed`.
+### B. Sistema de Frio (3× Alpicool Bluetooth)
+- **Frigorífico** (`Alpicool CR50-X`, 12V/24V DC, **2 zonas**: Frigorífico `0..10°C` e Congelador `-20..0°C`, modos `MAX/ECO`, proteção bateria `H/M/L`).
+- **Arca Bebidas** (`Alpicool P18`, 18L, 12V/24V/220V, `-20..+20°C`).
+- **Arca Congeladora** (`Alpicool GE50`, 45L, 12V/24V/220V, `-20..+20°C`).
 
-### C. Sistema de Aquecimento
-- **Aquecimento Estacionário (Diesel / Gás / Elétrico)**:
-  - Estado: `power`, `source` (`diesel | gas | electric | mix`), `mode` (`comfort | eco | night | boost`), `targetTempC` (10–28°C), `currentPowerLevel` (1–5 ou W), `fuelOrGasWarning`.
-- **Boiler / Água Quente**:
-  - Estado: `power`, `targetMode` (`off | 40c | 60c | boost`), `waterTempC`.
-- **Proteção Anti-Gelo (*Frost Control*)**:
-  - Ativa alerta quando a temperatura interior ou da zona técnica/depósito desce abaixo de `4°C`.
+### C. Sistema de Aquecimento (Bluetooth)
+- **VEVOR Aquecedor de Ar Diesel Tudo-em-Um 12V 8 kW** (`0,16–0,62 L/h`): controlo por termóstato (°C) ou nível de potência (1–10), modo Altitude, consumo estimado em L/h, temperatura da câmara e proteção de arranque em bateria crítica.
 
-### D. Sistema de Localização (GPS e Segurança)
-- **Telemetria GPS**: `lat`, `lng`, `altitudeM`, `speedKmh`, `headingDeg`, `accuracyM`, `placeName`, `isMoving`, `source` (`device_gps | tracker | simulator`), `lastFixAt`.
-- **Geofence / Alerta de Movimento**:
-  - Permite ativar um perímetro virtual (ex.: 100m, 250m, 500m) quando estacionada. Se a autocaravana sair do raio configurado, gera alerta crítico `GEOFENCE_BREACH`.
-- **Registo de Paragens / Pernoitas**:
-  - Guardar a localização atual como ponto de estacionamento/pernoita e abrir diretamente no Google Maps ou copiar coordenadas.
+### D. Sistema de Localização (PAJ GPS Portal)
+- **PAJ Vehicle Finder 4G 2.0** (`Autocaravana CamperTwins`): posição em tempo real em Google Maps, voltagem da bateria, velocidade, altitude, morada, geofence (100m/250m/500m), histórico de paragens/rotas e alarmes (vibração/velocidade/perímetro).
+
+### E. Menu de Ligação
+- Gestão centralizada de todas as ligações Bluetooth BLE (8 dispositivos), login do PAJ GPS Portal, autorizações Android (Bluetooth, GPS, Instalar APK), tema One UI 9 e atualizações automáticas da APK.
 
 ## 3. Regras de Segurança Obrigatórias (*Fail-Safe*)
 

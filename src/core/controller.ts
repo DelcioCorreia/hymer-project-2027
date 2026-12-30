@@ -1,5 +1,4 @@
 import type {
-  CamperScenarioId,
   CamperState,
   CommandResult,
   CoolingState,
@@ -38,362 +37,143 @@ export class CamperController {
       return {
         ok: false,
         blockedReason: 'OFFLINE',
-        notice: 'Autocaravana offline há mais de 15s. Reconecta antes de enviar comandos.'
+        notice: 'Autocaravana offline há mais de 15s. Verifica o Menu de Ligação.'
       };
     }
     return null;
   }
 
   private isCriticalBattery(state: CamperState): boolean {
-    const { battery, shorePower } = state.electrical;
-    if (shorePower.connected) return false;
-    const minV = battery.chemistry === 'lifepo4' ? 12.1 : 11.8;
-    return battery.socPercent <= 12 || battery.voltage <= minV;
+    return !state.electrical.victronCharger.shore220vConnected && state.electrical.totalSocPercent <= 12;
   }
 
-  /**
-   * Controlo do Ar Condicionado com interlock térmico + verificação de bateria/inversor.
-   */
-  setAc(
-    patch: Partial<CoolingState['ac']>,
-    options?: { allowBatteryOverride?: boolean; autoEnableInverter?: boolean }
-  ): CommandResult {
-    const offlineErr = this.ensureOnline();
-    if (offlineErr) return offlineErr;
-
-    const current = this.adapter.getState();
-    const turningOn = patch.power === true && !current.cooling.ac.power;
-    const nextPower = patch.power ?? current.cooling.ac.power;
-    const nextMode = patch.mode ?? current.cooling.ac.mode;
-
-    if (turningOn && this.isCriticalBattery(current) && !options?.allowBatteryOverride) {
-      return {
-        ok: false,
-        blockedReason: 'CRITICAL_BATTERY',
-        notice: 'Bateria crítica (<= 12%). Ligar o Ar Condicionado pode danificar ou esgotar a bateria.'
-      };
-    }
-
-    const needsInverter =
-      nextPower &&
-      current.cooling.ac.requiresInverterWhenOffGrid &&
-      !current.electrical.shorePower.connected &&
-      current.electrical.inverter.mode === 'off';
-
-    if (needsInverter && !options?.autoEnableInverter) {
-      return {
-        ok: false,
-        blockedReason: 'NEEDS_INVERTER',
-        notice: 'O Ar Condicionado precisa do Inversor 230V ligado em modo off-grid.'
-      };
-    }
-
-    let interlockNotice: string | undefined;
-    const shouldDisableHeater = nextPower && nextMode === 'cool' && current.heating.heater.power;
-    if (shouldDisableHeater) {
-      interlockNotice = 'Interlock térmico: Aquecimento desligado automaticamente para evitar conflito com o AC.';
-    }
-
-    this.adapter.applyPatch((prev) => ({
-      ...prev,
-      activeScenario: null,
-      electrical: {
-        ...prev.electrical,
-        inverter:
-          needsInverter && options?.autoEnableInverter
-            ? { ...prev.electrical.inverter, mode: 'on' }
-            : prev.electrical.inverter
-      },
-      cooling: {
-        ...prev.cooling,
-        ac: { ...prev.cooling.ac, ...patch }
-      },
-      heating: shouldDisableHeater
-        ? {
-            ...prev.heating,
-            heater: { ...prev.heating.heater, power: false }
-          }
-        : prev.heating
-    }));
-
-    return { ok: true, notice: interlockNotice };
-  }
-
-  /**
-   * Controlo do Aquecimento Estacionário com interlock térmico + proteção bateria para fonte elétrica.
-   */
-  setHeater(
-    patch: Partial<HeatingState['heater']>,
-    options?: { allowBatteryOverride?: boolean }
-  ): CommandResult {
-    const offlineErr = this.ensureOnline();
-    if (offlineErr) return offlineErr;
-
-    const current = this.adapter.getState();
-    const nextPower = patch.power ?? current.heating.heater.power;
-    const nextSource = patch.source ?? current.heating.heater.source;
-    const usesHeavyElectric = nextSource === 'electric' || nextSource === 'mix';
-
-    if (nextPower && usesHeavyElectric && this.isCriticalBattery(current) && !options?.allowBatteryOverride) {
-      return {
-        ok: false,
-        blockedReason: 'CRITICAL_BATTERY',
-        notice: 'Bateria crítica (<= 12%). Muda a fonte para Diesel/Gás ou confirma override manual.'
-      };
-    }
-
-    let interlockNotice: string | undefined;
-    const shouldDisableAc = nextPower && current.cooling.ac.power && current.cooling.ac.mode === 'cool';
-    if (shouldDisableAc) {
-      interlockNotice = 'Interlock térmico: Ar Condicionado desligado automaticamente ao ativar o Aquecimento.';
-    }
-
-    this.adapter.applyPatch((prev) => ({
-      ...prev,
-      activeScenario: null,
-      heating: {
-        ...prev.heating,
-        heater: { ...prev.heating.heater, ...patch }
-      },
-      cooling: shouldDisableAc
-        ? {
-            ...prev.cooling,
-            ac: { ...prev.cooling.ac, power: false }
-          }
-        : prev.cooling
-    }));
-
-    return { ok: true, notice: interlockNotice };
-  }
-
-  setBoiler(
-    patch: Partial<HeatingState['boiler']>,
-    options?: { allowBatteryOverride?: boolean }
-  ): CommandResult {
-    const offlineErr = this.ensureOnline();
-    if (offlineErr) return offlineErr;
-
-    const current = this.adapter.getState();
-    const nextPower = patch.power ?? current.heating.boiler.power;
-    if (nextPower && this.isCriticalBattery(current) && !options?.allowBatteryOverride) {
-      return {
-        ok: false,
-        blockedReason: 'CRITICAL_BATTERY',
-        notice: 'Bateria crítica (<= 12%). Aquecimento de água elétrico bloqueado por segurança.'
-      };
-    }
-
-    this.adapter.applyPatch((prev) => ({
-      ...prev,
-      activeScenario: null,
-      heating: {
-        ...prev.heating,
-        boiler: {
-          ...prev.heating.boiler,
-          ...patch,
-          power: patch.mode === 'off' ? false : (patch.power ?? prev.heating.boiler.power)
-        }
-      }
-    }));
-
-    return { ok: true };
-  }
-
-  setFridge(patch: Partial<CoolingState['fridge']>): CommandResult {
-    const offlineErr = this.ensureOnline();
-    if (offlineErr) return offlineErr;
-
-    this.adapter.applyPatch((prev) => ({
-      ...prev,
-      activeScenario: null,
-      cooling: {
-        ...prev.cooling,
-        fridge: { ...prev.cooling.fridge, ...patch }
-      }
-    }));
-    return { ok: true };
-  }
-
-  setRoofFan(patch: Partial<CoolingState['roofFan']>): CommandResult {
-    const offlineErr = this.ensureOnline();
-    if (offlineErr) return offlineErr;
-
-    this.adapter.applyPatch((prev) => ({
-      ...prev,
-      activeScenario: null,
-      cooling: {
-        ...prev.cooling,
-        roofFan: {
-          ...prev.cooling.roofFan,
-          ...patch,
-          lidOpen: patch.power === true ? true : (patch.lidOpen ?? prev.cooling.roofFan.lidOpen)
-        }
-      }
-    }));
-    return { ok: true };
-  }
-
-  setInverterMode(
-    mode: ElectricalState['inverter']['mode'],
-    options?: { allowBatteryOverride?: boolean }
-  ): CommandResult {
-    const offlineErr = this.ensureOnline();
-    if (offlineErr) return offlineErr;
-
-    const current = this.adapter.getState();
-    if (mode !== 'off' && this.isCriticalBattery(current) && !options?.allowBatteryOverride) {
-      return {
-        ok: false,
-        blockedReason: 'CRITICAL_BATTERY',
-        notice: 'Bateria crítica (<= 12%). Ativar o Inversor 230V requer confirmação explícita.'
-      };
-    }
-
-    this.adapter.applyPatch((prev) => ({
-      ...prev,
-      activeScenario: null,
-      electrical: {
-        ...prev.electrical,
-        inverter: { ...prev.electrical.inverter, mode }
-      },
-      // Se desligar inversor em off-grid, desliga AC 230V
-      cooling:
-        mode === 'off' && !prev.electrical.shorePower.connected
-          ? { ...prev.cooling, ac: { ...prev.cooling.ac, power: false } }
-          : prev.cooling
-    }));
-    return { ok: true };
-  }
-
-  toggleRelay(relay: keyof ElectricalState['relays12v']): CommandResult {
-    const offlineErr = this.ensureOnline();
-    if (offlineErr) return offlineErr;
-
-    this.adapter.applyPatch((prev) => ({
-      ...prev,
-      electrical: {
-        ...prev.electrical,
-        relays12v: {
-          ...prev.electrical.relays12v,
-          [relay]: !prev.electrical.relays12v[relay]
-        }
-      }
-    }));
-    return { ok: true };
-  }
-
-  applyScenario(scenario: CamperScenarioId): CommandResult {
-    const offlineErr = this.ensureOnline();
-    if (offlineErr) return offlineErr;
+  // ==================== SISTEMA ELÉTRICO ====================
+  toggleBatteryMosfet(index: 0 | 1): CommandResult {
+    const err = this.ensureOnline();
+    if (err) return err;
 
     this.adapter.applyPatch((prev) => {
-      switch (scenario) {
-        case 'sleep':
-          return {
-            ...prev,
-            activeScenario: 'sleep',
-            electrical: {
-              ...prev.electrical,
-              inverter: { ...prev.electrical.inverter, mode: 'off' },
-              relays12v: { ...prev.electrical.relays12v, cabinLights: false }
-            },
-            cooling: {
-              ...prev.cooling,
-              ac: { ...prev.cooling.ac, power: false, fanSpeed: 'silent' },
-              fridge: { ...prev.cooling.fridge, power: true, mode: 'night' },
-              roofFan: { ...prev.cooling.roofFan, power: true, speedPercent: 20 }
-            },
-            heating: {
-              ...prev.heating,
-              heater: { ...prev.heating.heater, power: true, source: 'diesel', mode: 'night', targetTempC: 19 }
-            }
-          };
-
-        case 'offgrid_eco':
-          return {
-            ...prev,
-            activeScenario: 'offgrid_eco',
-            electrical: {
-              ...prev.electrical,
-              inverter: { ...prev.electrical.inverter, mode: 'off' }
-            },
-            cooling: {
-              ...prev.cooling,
-              ac: { ...prev.cooling.ac, power: false },
-              fridge: { ...prev.cooling.fridge, power: true, mode: 'eco' }
-            },
-            heating: {
-              ...prev.heating,
-              heater: { ...prev.heating.heater, source: 'diesel', mode: 'eco' },
-              boiler: { ...prev.heating.boiler, power: false, mode: 'off' }
-            }
-          };
-
-        case 'shore_230v':
-          return {
-            ...prev,
-            activeScenario: 'shore_230v',
-            electrical: {
-              ...prev.electrical,
-              shorePower: { ...prev.electrical.shorePower, connected: true }
-            },
-            cooling: {
-              ...prev.cooling,
-              fridge: { ...prev.cooling.fridge, power: true, mode: 'normal' }
-            },
-            heating: {
-              ...prev.heating,
-              heater: { ...prev.heating.heater, source: 'electric', mode: 'comfort' },
-              boiler: { ...prev.heating.boiler, power: true, mode: '60c' }
-            }
-          };
-
-        case 'driving':
-          return {
-            ...prev,
-            activeScenario: 'driving',
-            electrical: {
-              ...prev.electrical,
-              shorePower: { ...prev.electrical.shorePower, connected: false },
-              alternator: { active: true, powerW: 360 },
-              inverter: { ...prev.electrical.inverter, mode: 'off' },
-              relays12v: { ...prev.electrical.relays12v, waterPump: false }
-            },
-            cooling: {
-              ...prev.cooling,
-              ac: { ...prev.cooling.ac, power: false },
-              roofFan: { ...prev.cooling.roofFan, power: false, lidOpen: false }
-            },
-            heating: {
-              ...prev.heating,
-              heater: { ...prev.heating.heater, power: false },
-              boiler: { ...prev.heating.boiler, power: false, mode: 'off' }
-            }
-          };
-
-        case 'away_pet':
-          return {
-            ...prev,
-            activeScenario: 'away_pet',
-            electrical: {
-              ...prev.electrical,
-              relays12v: { ...prev.electrical.relays12v, cabinLights: false }
-            },
-            cooling: {
-              ...prev.cooling,
-              fridge: { ...prev.cooling.fridge, power: true, mode: 'eco' },
-              roofFan: { ...prev.cooling.roofFan, power: true, direction: 'out', speedPercent: 55, lidOpen: true }
-            }
-          };
-      }
+      const nextBats = [...prev.electrical.batteries] as ElectricalState['batteries'];
+      nextBats[index] = { ...nextBats[index], mosfetEnabled: !nextBats[index].mosfetEnabled };
+      return {
+        ...prev,
+        electrical: { ...prev.electrical, batteries: nextBats }
+      };
     });
-
     return { ok: true };
   }
 
+  setVictronCharger(patch: Partial<ElectricalState['victronCharger']>): CommandResult {
+    const err = this.ensureOnline();
+    if (err) return err;
+
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      electrical: {
+        ...prev.electrical,
+        victronCharger: { ...prev.electrical.victronCharger, ...patch }
+      }
+    }));
+    return { ok: true };
+  }
+
+  setRenogyDcDc(patch: Partial<ElectricalState['renogyDcDc']>): CommandResult {
+    const err = this.ensureOnline();
+    if (err) return err;
+
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      electrical: {
+        ...prev.electrical,
+        renogyDcDc: { ...prev.electrical.renogyDcDc, ...patch }
+      }
+    }));
+    return { ok: true };
+  }
+
+  // ==================== SISTEMA DE FRIO (3× ALPICOOL) ====================
+  setFrigorifico(patch: Partial<CoolingState['frigorifico']>): CommandResult {
+    const err = this.ensureOnline();
+    if (err) return err;
+
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      cooling: {
+        ...prev.cooling,
+        frigorifico: { ...prev.cooling.frigorifico, ...patch }
+      }
+    }));
+    return { ok: true };
+  }
+
+  setArcaBebidas(patch: Partial<CoolingState['arcaBebidas']>): CommandResult {
+    const err = this.ensureOnline();
+    if (err) return err;
+
+    const current = this.adapter.getState();
+    if (patch.power === true && this.isCriticalBattery(current)) {
+      return {
+        ok: false,
+        blockedReason: 'CRITICAL_BATTERY',
+        notice: 'Bateria crítica (<= 12%). Ligar a Arca Bebidas reduz a autonomia do Frigorífico principal.'
+      };
+    }
+
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      cooling: {
+        ...prev.cooling,
+        arcaBebidas: { ...prev.cooling.arcaBebidas, ...patch }
+      }
+    }));
+    return { ok: true };
+  }
+
+  setArcaCongeladora(patch: Partial<CoolingState['arcaCongeladora']>): CommandResult {
+    const err = this.ensureOnline();
+    if (err) return err;
+
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      cooling: {
+        ...prev.cooling,
+        arcaCongeladora: { ...prev.cooling.arcaCongeladora, ...patch }
+      }
+    }));
+    return { ok: true };
+  }
+
+  // ==================== SISTEMA DE AQUECIMENTO (VEVOR 8kW) ====================
+  setVevorHeater(
+    patch: Partial<HeatingState['vevorHeater']>,
+    options?: { allowBatteryOverride?: boolean }
+  ): CommandResult {
+    const err = this.ensureOnline();
+    if (err) return err;
+
+    const current = this.adapter.getState();
+    if (patch.power === true && this.isCriticalBattery(current) && !options?.allowBatteryOverride) {
+      return {
+        ok: false,
+        blockedReason: 'CRITICAL_BATTERY',
+        notice: 'Bateria crítica (<= 12%). A vela de incandescência do VEVOR 8kW consome ~110W no arranque.'
+      };
+    }
+
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      heating: {
+        ...prev.heating,
+        vevorHeater: { ...prev.heating.vevorHeater, ...patch }
+      }
+    }));
+    return { ok: true };
+  }
+
+  // ==================== SISTEMA DE LOCALIZAÇÃO (PAJ GPS) ====================
   setGeofence(patch: { enabled?: boolean; radiusM?: 100 | 250 | 500; recenter?: boolean }): CommandResult {
-    const offlineErr = this.ensureOnline();
-    if (offlineErr) return offlineErr;
+    const err = this.ensureOnline();
+    if (err) return err;
 
     this.adapter.applyPatch((prev) => {
       const anchorLat = patch.recenter || patch.enabled === true ? prev.location.lat : prev.location.geofence.anchorLat;
@@ -421,8 +201,6 @@ export class CamperController {
     altitudeM?: number;
     speedKmh?: number;
     headingDeg?: number;
-    accuracyM?: number;
-    placeName?: string;
   }): void {
     this.adapter.applyPatch((prev) => ({
       ...prev,
@@ -430,93 +208,180 @@ export class CamperController {
         ...prev.location,
         lat: Number(coords.lat.toFixed(6)),
         lng: Number(coords.lng.toFixed(6)),
-        altitudeM: Math.round(coords.altitudeM ?? prev.location.altitudeM),
+        altitudeM: Number((coords.altitudeM ?? prev.location.altitudeM).toFixed(1)),
         speedKmh: Math.round(coords.speedKmh ?? 0),
         headingDeg: Math.round(coords.headingDeg ?? prev.location.headingDeg),
-        accuracyM: Math.round(coords.accuracyM ?? 8),
-        placeName: coords.placeName ?? 'Posição GPS Atual (Dispositivo)',
-        isMoving: (coords.speedKmh ?? 0) > 3,
-        source: 'device_gps',
+        statusLabel: (coords.speedKmh ?? 0) > 3 ? 'Em Movimento' : 'Em Espera',
         lastFixAt: Date.now()
       }
     }));
   }
 
   saveCurrentStop(name: string): CommandResult {
-    const cleanName = name.trim();
-    if (!cleanName) return { ok: false, notice: 'Indica um nome para a paragem.' };
+    const clean = name.trim();
+    if (!clean) return { ok: false, notice: 'Indica um nome para a paragem.' };
 
     this.adapter.applyPatch((prev) => ({
       ...prev,
       location: {
         ...prev.location,
-        placeName: cleanName,
         savedStops: [
           {
             id: `stop-${Date.now()}`,
-            name: cleanName,
+            name: clean,
             lat: prev.location.lat,
             lng: prev.location.lng,
-            altitudeM: prev.location.altitudeM,
+            altitudeM: Math.round(prev.location.altitudeM),
             savedAt: Date.now()
           },
           ...prev.location.savedStops.slice(0, 9)
         ]
       }
     }));
-    return { ok: true, notice: `Paragem "${cleanName}" guardada.` };
+    return { ok: true, notice: `Paragem "${clean}" guardada.` };
   }
 
-  /**
-   * Utilitário para testes no Simulador (forçar bateria baixa, 230V, calor/frio, geofence, offline).
-   */
+  // ==================== MENU DE LIGAÇÃO (BLUETOOTH + PAJ + PERMISSÕES) ====================
+  toggleBleDevice(deviceId: string): void {
+    this.adapter.applyPatch((prev) => {
+      const devices = prev.connectionsConfig.devices.map((d) =>
+        d.id === deviceId ? { ...d, connected: !d.connected } : d
+      );
+      const isConn = (id: string) => devices.find((d) => d.id === id)?.connected ?? false;
+      const bats = [...prev.electrical.batteries] as ElectricalState['batteries'];
+      bats[0] = { ...bats[0], bleConnected: isConn('redodo-1') };
+      bats[1] = { ...bats[1], bleConnected: isConn('redodo-2') };
+
+      return {
+        ...prev,
+        electrical: {
+          ...prev.electrical,
+          batteries: bats,
+          renogyDcDc: { ...prev.electrical.renogyDcDc, bleConnected: isConn('renogy-bt2') },
+          victronCharger: { ...prev.electrical.victronCharger, bleConnected: isConn('victron-ip22') }
+        },
+        cooling: {
+          frigorifico: { ...prev.cooling.frigorifico, bleConnected: isConn('alpicool-cr50x') },
+          arcaBebidas: { ...prev.cooling.arcaBebidas, bleConnected: isConn('alpicool-p18') },
+          arcaCongeladora: { ...prev.cooling.arcaCongeladora, bleConnected: isConn('alpicool-ge50') }
+        },
+        heating: {
+          ...prev.heating,
+          vevorHeater: { ...prev.heating.vevorHeater, bleConnected: isConn('vevor-8kw') }
+        },
+        connectionsConfig: {
+          ...prev.connectionsConfig,
+          devices
+        }
+      };
+    });
+  }
+
+  setPajLogin(email: string, loggedIn: boolean): void {
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      location: { ...prev.location, pajConnected: loggedIn },
+      connectionsConfig: {
+        ...prev.connectionsConfig,
+        pajPortalEmail: email,
+        pajPortalLoggedIn: loggedIn
+      }
+    }));
+  }
+
+  setConnectionMode(mode: 'simulator' | 'ble_live'): void {
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      connection: { ...prev.connection, mode },
+      connectionsConfig: { ...prev.connectionsConfig, mode }
+    }));
+  }
+
+  // ==================== SIMULADOR DE CENÁRIOS ====================
   simulateCondition(
     preset:
       | 'normal'
+      | 'solar_peak'
+      | 'alternator_drive'
+      | 'shore_220v'
+      | 'night_drain'
       | 'low_battery'
-      | 'extreme_heat'
-      | 'frost'
-      | 'toggle_shore'
-      | 'toggle_offline'
+      | 'imbalance'
       | 'geofence_breach'
+      | 'toggle_offline'
   ): void {
     this.adapter.applyPatch((prev) => {
       switch (preset) {
-        case 'low_battery':
+        case 'solar_peak':
           return {
             ...prev,
             electrical: {
               ...prev.electrical,
-              shorePower: { ...prev.electrical.shorePower, connected: false },
-              solar: { ...prev.electrical.solar, powerW: 15 },
-              battery: { ...prev.electrical.battery, socPercent: 10 }
+              renogyDcDc: { ...prev.electrical.renogyDcDc, solarPowerW: 390, alternatorActive: false, alternatorPowerW: 0 },
+              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: false }
             }
           };
-        case 'extreme_heat':
+        case 'alternator_drive':
           return {
             ...prev,
-            environment: { ...prev.environment, outsideTempC: 38.5, cabinTempC: 31.2 },
-            electrical: { ...prev.electrical, solar: { ...prev.electrical.solar, powerW: 340 } }
-          };
-        case 'frost':
-          return {
-            ...prev,
-            environment: { ...prev.environment, outsideTempC: -2.5, cabinTempC: 3.4 },
             electrical: {
               ...prev.electrical,
-              solar: { ...prev.electrical.solar, powerW: 40 },
-              battery: { ...prev.electrical.battery, temperatureC: 1.5 }
+              renogyDcDc: { ...prev.electrical.renogyDcDc, alternatorActive: true, alternatorPowerW: 580, solarPowerW: 120 },
+              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: false }
+            },
+            location: { ...prev.location, speedKmh: 84, statusLabel: 'Em Movimento' }
+          };
+        case 'shore_220v':
+          return {
+            ...prev,
+            electrical: {
+              ...prev.electrical,
+              renogyDcDc: { ...prev.electrical.renogyDcDc, alternatorActive: false, alternatorPowerW: 0 },
+              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: true }
             }
           };
-        case 'toggle_shore':
+        case 'night_drain':
           return {
             ...prev,
             electrical: {
               ...prev.electrical,
-              shorePower: {
-                ...prev.electrical.shorePower,
-                connected: !prev.electrical.shorePower.connected
-              }
+              renogyDcDc: { ...prev.electrical.renogyDcDc, solarPowerW: 0, alternatorActive: false, alternatorPowerW: 0 },
+              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: false }
+            }
+          };
+        case 'low_battery': {
+          const bats = [...prev.electrical.batteries] as ElectricalState['batteries'];
+          bats[0] = { ...bats[0], socPercent: 10 };
+          bats[1] = { ...bats[1], socPercent: 11 };
+          return {
+            ...prev,
+            electrical: {
+              ...prev.electrical,
+              batteries: bats,
+              renogyDcDc: { ...prev.electrical.renogyDcDc, solarPowerW: 0, alternatorActive: false, alternatorPowerW: 0 },
+              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: false }
+            }
+          };
+        }
+        case 'imbalance': {
+          const bats = [...prev.electrical.batteries] as ElectricalState['batteries'];
+          bats[0] = { ...bats[0], socPercent: 43 };
+          bats[1] = { ...bats[1], socPercent: 96 };
+          return {
+            ...prev,
+            electrical: { ...prev.electrical, batteries: bats }
+          };
+        }
+        case 'geofence_breach':
+          return {
+            ...prev,
+            location: {
+              ...prev.location,
+              lat: Number((prev.location.geofence.anchorLat + 0.005).toFixed(6)),
+              lng: Number((prev.location.geofence.anchorLng + 0.004).toFixed(6)),
+              speedKmh: 38,
+              statusLabel: 'Em Movimento',
+              geofence: { ...prev.location.geofence, enabled: true }
             }
           };
         case 'toggle_offline':
@@ -528,41 +393,28 @@ export class CamperController {
               lastUpdatedAt: prev.connection.status === 'offline' ? Date.now() : Date.now() - 20_000
             }
           };
-        case 'geofence_breach':
-          return {
-            ...prev,
-            location: {
-              ...prev.location,
-              lat: Number((prev.location.geofence.anchorLat + 0.005).toFixed(6)),
-              lng: Number((prev.location.geofence.anchorLng + 0.004).toFixed(6)),
-              speedKmh: 34,
-              isMoving: true,
-              lastFixAt: Date.now(),
-              geofence: {
-                ...prev.location.geofence,
-                enabled: true
-              }
-            }
-          };
-        case 'normal':
+        case 'normal': {
+          const bats = [...prev.electrical.batteries] as ElectricalState['batteries'];
+          bats[0] = { ...bats[0], socPercent: 86, temperatureC: 18.4 };
+          bats[1] = { ...bats[1], socPercent: 88, temperatureC: 18.6 };
           return {
             ...prev,
             connection: { ...prev.connection, status: 'connected', lastUpdatedAt: Date.now() },
-            environment: { cabinTempC: 22.0, outsideTempC: 25.0, cabinHumidityPercent: 48 },
             electrical: {
               ...prev.electrical,
-              solar: { ...prev.electrical.solar, powerW: 240 },
-              battery: { ...prev.electrical.battery, socPercent: 85, temperatureC: 20 }
+              batteries: bats,
+              renogyDcDc: { ...prev.electrical.renogyDcDc, solarPowerW: 240, alternatorActive: false, alternatorPowerW: 0 },
+              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: false }
             },
             location: {
               ...prev.location,
               lat: prev.location.geofence.anchorLat,
               lng: prev.location.geofence.anchorLng,
               speedKmh: 0,
-              isMoving: false,
-              lastFixAt: Date.now()
+              statusLabel: 'Em Espera'
             }
           };
+        }
       }
     });
   }

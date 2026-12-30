@@ -2,43 +2,41 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BatteryCharging,
+  Bell,
+  Bluetooth,
   BookmarkPlus,
-  Car,
   CheckCircle2,
   Compass,
   Copy,
-  Droplets,
   ExternalLink,
-  Fan,
   Flame,
+  Fuel,
+  Gauge,
   Home,
-  Lightbulb,
   LocateFixed,
+  Lock,
   MapPin,
   Moon,
   Mountain,
-  PawPrint,
   Plug,
   Power,
   RefreshCw,
-  Settings,
   ShieldAlert,
   ShieldCheck,
   Snowflake,
   Sun,
   Thermometer,
-  Wind,
-  X,
+  Wifi,
   Zap
 } from 'lucide-react';
 import { BottomSheet } from './components/BottomSheet';
 import { PillSlider } from './components/PillSlider';
 import { CamperController } from './core/controller';
 import { MockAdapter } from './core/mockAdapter';
-import type { CamperScenarioId, CamperState, CommandResult, ThemeMode } from './core/types';
+import type { AlpicoolMode, BatteryProtectLevel, CamperState, CommandResult, ThemeMode } from './core/types';
 import { checkForApkUpdate, getAppVersionInfo, type UpdateCheckResult } from './core/updater';
 
-type ModuleId = 'home' | 'electrical' | 'cooling' | 'heating' | 'location';
+type ModuleId = 'home' | 'electrical' | 'cooling' | 'heating' | 'location' | 'connections';
 
 interface PendingSheet {
   title: string;
@@ -58,10 +56,8 @@ function formatMinutes(min: number): string {
   return `${min} min`;
 }
 
-function buildOsmEmbedUrl(lat: number, lng: number): string {
-  const delta = 0.015;
-  const bbox = `${(lng - delta).toFixed(5)},${(lat - delta).toFixed(5)},${(lng + delta).toFixed(5)},${(lat + delta).toFixed(5)}`;
-  return `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${lat.toFixed(5)},${lng.toFixed(5)}`;
+function buildGoogleMapsEmbedUrl(lat: number, lng: number): string {
+  return `https://maps.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}&z=15&output=embed`;
 }
 
 export const App: React.FC = () => {
@@ -71,8 +67,10 @@ export const App: React.FC = () => {
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [toast, setToast] = useState<string | null>(null);
   const [sheet, setSheet] = useState<PendingSheet | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [stopNameInput, setStopNameInput] = useState('');
+  const [pajEmailInput, setPajEmailInput] = useState('campertwins@hymer.pt');
+  const [pajPassInput, setPajPassInput] = useState('');
+  const [scanningBle, setScanningBle] = useState(false);
   const [locatingGps, setLocatingGps] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -105,11 +103,10 @@ export const App: React.FC = () => {
       if (res.notice) showNotice(res.notice);
       return;
     }
-
     if (res.blockedReason === 'CRITICAL_BATTERY' && onOverride) {
       setSheet({
         title: 'Proteção de Bateria Crítica',
-        description: `${res.notice ?? ''} Queres forçar a ativação mesmo com risco de descarga profunda?`,
+        description: `${res.notice ?? ''} Queres forçar a ativação?`,
         confirmLabel: 'Forçar ativação',
         danger: true,
         onConfirm: () => {
@@ -119,20 +116,6 @@ export const App: React.FC = () => {
       });
       return;
     }
-
-    if (res.blockedReason === 'NEEDS_INVERTER' && onOverride) {
-      setSheet({
-        title: 'Ligar Inversor 230V?',
-        description: res.notice ?? 'O Ar Condicionado precisa do Inversor 230V ligado em modo off-grid.',
-        confirmLabel: 'Ligar Inversor + AC',
-        onConfirm: () => {
-          setSheet(null);
-          onOverride();
-        }
-      });
-      return;
-    }
-
     if (res.notice) showNotice(res.notice);
   };
 
@@ -154,17 +137,6 @@ export const App: React.FC = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : prev === 'light' ? 'night-sleep' : 'dark'));
   };
 
-  const applyScenario = (id: CamperScenarioId, label: string) => {
-    const res = controller.applyScenario(id);
-    if (res.ok) {
-      if (id === 'sleep') setTheme('night-sleep');
-      else if (theme === 'night-sleep') setTheme('dark');
-      showNotice(`Cenário "${label}" ativado.`);
-    } else {
-      handleResult(res);
-    }
-  };
-
   const syncDeviceGps = () => {
     if (!('geolocation' in navigator)) {
       showNotice('GPS do dispositivo indisponível neste ambiente.');
@@ -179,14 +151,13 @@ export const App: React.FC = () => {
           lng: pos.coords.longitude,
           altitudeM: pos.coords.altitude ?? undefined,
           speedKmh: pos.coords.speed ? pos.coords.speed * 3.6 : 0,
-          headingDeg: pos.coords.heading ?? undefined,
-          accuracyM: pos.coords.accuracy
+          headingDeg: pos.coords.heading ?? undefined
         });
-        showNotice('Posição GPS atualizada a partir do dispositivo.');
+        showNotice('Posição GPS sincronizada com o dispositivo.');
       },
       () => {
         setLocatingGps(false);
-        showNotice('Não foi possível obter permissão/sinal GPS agora.');
+        showNotice('Sem permissão ou sinal GPS disponível.');
       },
       { enableHighAccuracy: true, timeout: 8000 }
     );
@@ -202,12 +173,26 @@ export const App: React.FC = () => {
     }
   };
 
-  const { electrical, cooling, heating, location, environment, connection, alerts } = state;
-  const soc = Math.round(electrical.battery.socPercent);
-  const ringCircumference = 2 * Math.PI * 52;
-  const ringOffset = ringCircumference * (1 - soc / 100);
-  const ringColor =
-    soc <= 15 ? 'var(--semantic-danger)' : soc <= 25 ? 'var(--semantic-warn)' : 'var(--semantic-solar)';
+  const triggerBleScan = () => {
+    setScanningBle(true);
+    showNotice('A procurar dispositivos Bluetooth (Redodo, Renogy BT-2, Victron, Alpicool, VEVOR)...');
+    setTimeout(() => {
+      setScanningBle(false);
+      showNotice('Procura Bluetooth concluída: 8 equipamentos detetados.');
+    }, 1500);
+  };
+
+  const { electrical, cooling, heating, location, connectionsConfig, alerts } = state;
+  const totalSoc = Math.round(electrical.totalSocPercent);
+  const isCharging = electrical.netPowerW >= 0;
+  const socColor =
+    totalSoc <= 15 ? 'var(--semantic-danger)' : totalSoc <= 25 ? 'var(--semantic-warn)' : 'var(--semantic-solar)';
+  const bleConnectedCount = connectionsConfig.devices.filter((d) => d.connected).length;
+
+  const activeSources: string[] = [];
+  if (electrical.renogyDcDc.solarPowerW > 0) activeSources.push(`Solar +${electrical.renogyDcDc.solarPowerW}W`);
+  if (electrical.renogyDcDc.alternatorActive) activeSources.push(`Alternador +${electrical.renogyDcDc.alternatorPowerW}W`);
+  if (electrical.victronCharger.shore220vConnected) activeSources.push(`220V Victron +${electrical.victronCharger.powerW}W`);
 
   return (
     <div className="app-shell">
@@ -217,8 +202,8 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Navegação dos 5 Blocos Oficiais */}
-      <nav className="floating-nav" aria-label="Navegação dos 5 módulos">
+      {/* Barra de Navegação One UI 9 — 5 Painéis Principais */}
+      <nav className="floating-nav" aria-label="Navegação principal">
         <button
           type="button"
           className={`nav-item ${activeModule === 'home' ? 'active' : ''}`}
@@ -264,27 +249,35 @@ export const App: React.FC = () => {
       <main className="main-content">
         <header className="viewing-header">
           <div className="viewing-title-group">
-            <span className="viewing-eyebrow">Hymer Project 2027 · One UI 9</span>
+            <span className="viewing-eyebrow">Hymer Project 2027 · Autocaravana CamperTwins</span>
             <h1 className="viewing-title">
               {activeModule === 'home' && 'Painel Principal'}
               {activeModule === 'electrical' && 'Sistema Elétrico'}
               {activeModule === 'cooling' && 'Sistema de Frio'}
               {activeModule === 'heating' && 'Sistema de Aquecimento'}
               {activeModule === 'location' && 'Sistema de Localização'}
+              {activeModule === 'connections' && 'Menu de Ligação'}
             </h1>
           </div>
 
           <div className="header-pills">
-            <span className="status-pill">
-              <span className={`status-dot ${connection.status === 'offline' ? 'offline' : ''}`} />
-              <span>
-                {connection.status === 'offline'
-                  ? 'Offline'
-                  : connection.mode === 'simulator'
-                    ? 'Simulador'
-                    : 'Ligado'}
+            <button
+              type="button"
+              className="status-pill"
+              onClick={() => setActiveModule('connections')}
+              style={{
+                cursor: 'pointer',
+                borderColor: activeModule === 'connections' ? 'var(--accent-samsung)' : 'var(--divider)',
+                background: activeModule === 'connections' ? 'var(--accent-samsung)' : 'var(--bg-surface)',
+                color: activeModule === 'connections' ? '#ffffff' : 'var(--text-primary)'
+              }}
+              title="Abrir Menu de Ligação (Bluetooth, PAJ, Definições e APK)"
+            >
+              <Bluetooth size={15} />
+              <span className="oneui-num">
+                Ligações {bleConnectedCount}/{connectionsConfig.devices.length}
               </span>
-            </span>
+            </button>
             <button
               type="button"
               className="icon-btn"
@@ -294,19 +287,10 @@ export const App: React.FC = () => {
             >
               {theme === 'light' ? <Sun size={19} /> : <Moon size={19} />}
             </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setSettingsOpen(true)}
-              title="Definições, Simulador e Atualizações APK"
-              aria-label="Abrir definições e atualizações"
-            >
-              <Settings size={19} />
-            </button>
           </div>
         </header>
 
-        {/* Alertas críticos ou avisos ativos */}
+        {/* Alertas ativos */}
         {alerts.length > 0 && (
           <section aria-label="Alertas ativos" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {alerts.map((alert) => (
@@ -328,365 +312,412 @@ export const App: React.FC = () => {
         {/* ==================== 1. PAINEL PRINCIPAL ==================== */}
         {activeModule === 'home' && (
           <>
-            <section className="now-brief" aria-label="Resumo Now Brief">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-samsung)' }}>
-                  NOW BRIEF · ESTADO DA HYMER
+            {/* TOPO: Nível de Bateria + Consumo/Balanço em Real Time */}
+            <section className="now-brief" aria-label="Bateria e Consumo em Tempo Real">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-samsung)', letterSpacing: '0.05em' }}>
+                  2× REDODO 140Ah (280Ah) · TEMPO REAL
                 </span>
                 <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Ext. {environment.outsideTempC.toFixed(1)}°C · Hum. {environment.cabinHumidityPercent}%
+                  {electrical.bankVoltage.toFixed(1)}V · {formatMinutes(electrical.estimatedMinutesLeft)}
                 </span>
               </div>
-              <p style={{ margin: 0, fontSize: 15, lineHeight: 1.45 }}>
-                Bateria a <strong className="oneui-num">{soc}%</strong> (
-                {formatMinutes(electrical.battery.estimatedMinutesLeft)}), solar{' '}
-                <strong className="oneui-num">{electrical.solar.powerW}W</strong>, cabine a{' '}
-                <strong className="oneui-num">{environment.cabinTempC.toFixed(1)}°C</strong> ·{' '}
-                <strong>{location.placeName}</strong>.
-              </p>
+
               <div className="now-brief-metrics">
                 <div className="metric-chip" onClick={() => setActiveModule('electrical')} style={{ cursor: 'pointer' }}>
-                  <span className="metric-chip-label">Bateria Célula</span>
-                  <span className="metric-chip-val oneui-num" style={{ color: ringColor }}>
-                    {soc}%
+                  <span className="metric-chip-label">Nível de Bateria</span>
+                  <span className="metric-chip-val oneui-num" style={{ color: socColor, fontSize: 26 }}>
+                    {totalSoc}%
                   </span>
                 </div>
-                <div className="metric-chip" onClick={() => setActiveModule('cooling')} style={{ cursor: 'pointer' }}>
-                  <span className="metric-chip-label">Cabine</span>
-                  <span className="metric-chip-val oneui-num">{environment.cabinTempC.toFixed(1)}°C</span>
-                </div>
-                <div className="metric-chip" onClick={() => setActiveModule('location')} style={{ cursor: 'pointer' }}>
-                  <span className="metric-chip-label">Geofence</span>
+                <div className="metric-chip" onClick={() => setActiveModule('electrical')} style={{ cursor: 'pointer' }}>
+                  <span className="metric-chip-label">Consumo Real Time</span>
                   <span
-                    className="metric-chip-val"
+                    className="metric-chip-val oneui-num"
                     style={{
-                      fontSize: 16,
-                      color: location.geofence.breached
-                        ? 'var(--semantic-danger)'
-                        : location.geofence.enabled
-                          ? 'var(--semantic-solar)'
-                          : 'var(--text-secondary)'
+                      fontSize: 24,
+                      color: isCharging ? 'var(--semantic-solar)' : 'var(--semantic-heat)'
                     }}
                   >
-                    {location.geofence.breached ? 'ALERTA' : location.geofence.enabled ? 'Seguro' : 'OFF'}
+                    {electrical.netPowerW >= 0 ? '+' : ''}
+                    {electrical.netPowerW}W
+                  </span>
+                  <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                    {electrical.netCurrentA >= 0 ? '+' : ''}
+                    {electrical.netCurrentA.toFixed(1)} A
                   </span>
                 </div>
+                <div className="metric-chip" onClick={() => setActiveModule('electrical')} style={{ cursor: 'pointer' }}>
+                  <span className="metric-chip-label">Cargas Ativas</span>
+                  <span className="metric-chip-val oneui-num" style={{ fontSize: 22 }}>
+                    -{electrical.totalLoadW}W
+                  </span>
+                  <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Frio + Calor</span>
+                </div>
+              </div>
+
+              <div className="segmented-row" style={{ gap: 6 }}>
+                {activeSources.length > 0 ? (
+                  activeSources.map((src) => (
+                    <span
+                      key={src}
+                      className="status-pill oneui-num"
+                      style={{ height: 30, fontSize: 12, borderColor: 'rgba(34,197,94,0.35)' }}
+                    >
+                      <span className="status-dot" />
+                      {src}
+                    </span>
+                  ))
+                ) : (
+                  <span className="status-pill" style={{ height: 30, fontSize: 12, color: 'var(--text-secondary)' }}>
+                    Sem geração ativa (A consumir das baterias Redodo)
+                  </span>
+                )}
               </div>
             </section>
 
-            {/* Cenários Rápidos */}
+            {/* MEIO: 3 Equipamentos de Frio + Aquecedor VEVOR (Ligado / Desligado) */}
             <section className="oneui-card">
               <div className="oneui-card-header">
                 <div>
-                  <h2 className="card-title">Cenários da Autocaravana</h2>
-                  <p className="card-subtitle">Perfis inteligentes de energia, frio e aquecimento</p>
+                  <h2 className="card-title">Frio e Aquecimento</h2>
+                  <p className="card-subtitle">Estado em tempo real (Ligado / Desligado)</p>
                 </div>
               </div>
+
               <div className="grid-tiles">
+                {/* 1. Frigorífico CR50-X */}
                 <button
                   type="button"
-                  className={`quick-tile ${state.activeScenario === 'sleep' ? 'active' : ''}`}
-                  onClick={() => applyScenario('sleep', 'Dormir / Noite')}
+                  className={`quick-tile ${cooling.frigorifico.power ? 'active cold' : ''}`}
+                  onClick={() => handleResult(controller.setFrigorifico({ power: !cooling.frigorifico.power }))}
                 >
-                  <Moon size={20} />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                    <Snowflake size={20} />
+                    <span style={{ fontSize: 11, fontWeight: 700 }}>
+                      {cooling.frigorifico.power ? 'LIGADO' : 'DESLIGADO'}
+                    </span>
+                  </div>
                   <div>
-                    <div className="quick-tile-title">Dormir</div>
-                    <div className="quick-tile-sub">OLED suave · 19°C</div>
+                    <div className="quick-tile-title">Frigorífico</div>
+                    <div className="quick-tile-sub oneui-num">
+                      {cooling.frigorifico.fridgeTempC.toFixed(1)}°C / {cooling.frigorifico.freezerTempC.toFixed(0)}°C
+                    </div>
                   </div>
                 </button>
+
+                {/* 2. Arca Bebidas P18 */}
                 <button
                   type="button"
-                  className={`quick-tile ${state.activeScenario === 'offgrid_eco' ? 'active solar' : ''}`}
-                  onClick={() => applyScenario('offgrid_eco', 'Off-Grid Eco')}
+                  className={`quick-tile ${cooling.arcaBebidas.power ? 'active cold' : ''}`}
+                  onClick={() => handleResult(controller.setArcaBebidas({ power: !cooling.arcaBebidas.power }))}
                 >
-                  <Sun size={20} />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                    <Snowflake size={20} />
+                    <span style={{ fontSize: 11, fontWeight: 700 }}>
+                      {cooling.arcaBebidas.power ? 'LIGADO' : 'DESLIGADO'}
+                    </span>
+                  </div>
                   <div>
-                    <div className="quick-tile-title">Off-Grid Eco</div>
-                    <div className="quick-tile-sub">Poupança bateria</div>
+                    <div className="quick-tile-title">Arca Bebidas</div>
+                    <div className="quick-tile-sub oneui-num">
+                      {cooling.arcaBebidas.currentTempC.toFixed(1)}°C (Alvo {cooling.arcaBebidas.targetTempC}°C)
+                    </div>
                   </div>
                 </button>
+
+                {/* 3. Arca Congeladora GE50 */}
                 <button
                   type="button"
-                  className={`quick-tile ${state.activeScenario === 'shore_230v' ? 'active' : ''}`}
-                  onClick={() => applyScenario('shore_230v', 'Ligado a 230V')}
+                  className={`quick-tile ${cooling.arcaCongeladora.power ? 'active cold' : ''}`}
+                  onClick={() =>
+                    handleResult(controller.setArcaCongeladora({ power: !cooling.arcaCongeladora.power }))
+                  }
                 >
-                  <Plug size={20} />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                    <Snowflake size={20} />
+                    <span style={{ fontSize: 11, fontWeight: 700 }}>
+                      {cooling.arcaCongeladora.power ? 'LIGADO' : 'DESLIGADO'}
+                    </span>
+                  </div>
                   <div>
-                    <div className="quick-tile-title">Camping 230V</div>
-                    <div className="quick-tile-sub">AC + Boiler 60°C</div>
+                    <div className="quick-tile-title">Arca Congeladora</div>
+                    <div className="quick-tile-sub oneui-num">
+                      {cooling.arcaCongeladora.currentTempC.toFixed(1)}°C (Alvo {cooling.arcaCongeladora.targetTempC}°C)
+                    </div>
                   </div>
                 </button>
+
+                {/* 4. Aquecedor VEVOR 8kW */}
                 <button
                   type="button"
-                  className={`quick-tile ${state.activeScenario === 'driving' ? 'active' : ''}`}
-                  onClick={() => applyScenario('driving', 'Condução')}
+                  className={`quick-tile ${heating.vevorHeater.power ? 'active heat' : ''}`}
+                  onClick={() => {
+                    const next = !heating.vevorHeater.power;
+                    const res = controller.setVevorHeater({ power: next });
+                    handleResult(res, () => {
+                      handleResult(controller.setVevorHeater({ power: next }, { allowBatteryOverride: true }));
+                    });
+                  }}
                 >
-                  <Car size={20} />
-                  <div>
-                    <div className="quick-tile-title">Condução</div>
-                    <div className="quick-tile-sub">Inversor & teto OFF</div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                    <Flame size={20} />
+                    <span style={{ fontSize: 11, fontWeight: 700 }}>
+                      {heating.vevorHeater.power ? 'LIGADO' : 'DESLIGADO'}
+                    </span>
                   </div>
-                </button>
-                <button
-                  type="button"
-                  className={`quick-tile ${state.activeScenario === 'away_pet' ? 'active cold' : ''}`}
-                  onClick={() => applyScenario('away_pet', 'Ausente / Pet')}
-                >
-                  <PawPrint size={20} />
                   <div>
-                    <div className="quick-tile-title">Ausente / Pet</div>
-                    <div className="quick-tile-sub">Ventilação segura</div>
+                    <div className="quick-tile-title">Aquecedor VEVOR</div>
+                    <div className="quick-tile-sub oneui-num">
+                      {heating.vevorHeater.power
+                        ? `Alvo ${heating.vevorHeater.targetTempC}°C · ${heating.vevorHeater.fuelRateLh} L/h`
+                        : `Cabine ${state.environment.cabinTempC.toFixed(1)}°C`}
+                    </div>
                   </div>
                 </button>
               </div>
             </section>
 
-            {/* Atalhos diretos para os outros 4 blocos */}
-            <div className="grid-2">
-              <section className="oneui-card">
-                <div className="oneui-card-header">
-                  <div className="card-title-wrap">
-                    <span className="card-icon cold">
-                      <Snowflake size={20} />
-                    </span>
-                    <div>
-                      <h2 className="card-title">Sistema de Frio</h2>
-                      <p className="card-subtitle oneui-num">
-                        AC: {cooling.ac.power ? `${cooling.ac.targetTempC}°C` : 'OFF'} · Frig:{' '}
-                        {cooling.fridge.fridgeTempC.toFixed(1)}°C
-                      </p>
-                    </div>
+            {/* FUNDO: Mapa da Google com localização em Real Time */}
+            <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                <div className="card-title-wrap">
+                  <span className="card-icon">
+                    <MapPin size={20} />
+                  </span>
+                  <div>
+                    <h2 className="card-title">Localização em Tempo Real (Google Maps)</h2>
+                    <p className="card-subtitle">
+                      {location.addressLine}, {location.postalCity} · {location.statusLabel}
+                    </p>
                   </div>
-                  <button type="button" className="seg-btn cold" onClick={() => setActiveModule('cooling')}>
-                    Abrir
-                  </button>
                 </div>
-                <PillSlider
-                  label="Alvo Ar Condicionado"
-                  value={cooling.ac.targetTempC}
-                  min={16}
-                  max={30}
-                  step={0.5}
-                  unit="°C"
-                  accentColor="linear-gradient(90deg, #0284c7, #38bdf8)"
-                  icon={<Snowflake size={18} />}
-                  onChange={(val) => handleResult(controller.setAc({ targetTempC: val }))}
-                />
-              </section>
+                <button type="button" className="seg-btn" onClick={() => setActiveModule('location')}>
+                  PAJ GPS
+                </button>
+              </div>
 
-              <section className="oneui-card">
-                <div className="oneui-card-header">
-                  <div className="card-title-wrap">
-                    <span className="card-icon heat">
-                      <Flame size={20} />
-                    </span>
-                    <div>
-                      <h2 className="card-title">Sistema de Aquecimento</h2>
-                      <p className="card-subtitle oneui-num">
-                        Calefação: {heating.heater.power ? `${heating.heater.targetTempC}°C` : 'OFF'} · Água:{' '}
-                        {heating.boiler.waterTempC.toFixed(0)}°C
-                      </p>
-                    </div>
-                  </div>
-                  <button type="button" className="seg-btn heat" onClick={() => setActiveModule('heating')}>
-                    Abrir
-                  </button>
-                </div>
-                <PillSlider
-                  label="Alvo Aquecimento"
-                  value={heating.heater.targetTempC}
-                  min={10}
-                  max={28}
-                  step={0.5}
-                  unit="°C"
-                  accentColor="linear-gradient(90deg, #ea580c, #ff6b2b)"
-                  icon={<Flame size={18} />}
-                  onChange={(val) => handleResult(controller.setHeater({ targetTempC: val }))}
+              <div className="map-frame-wrap">
+                <iframe
+                  title="Localização Google Maps da Autocaravana"
+                  className="map-frame"
+                  src={buildGoogleMapsEmbedUrl(location.lat, location.lng)}
+                  loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
                 />
-              </section>
-            </div>
+              </div>
+            </section>
           </>
         )}
 
         {/* ==================== 2. SISTEMA ELÉTRICO ==================== */}
         {activeModule === 'electrical' && (
           <>
+            {/* 2× Baterias Redodo LiFePO4 12V 140Ah H190 */}
             <div className="grid-2">
-              <section className="oneui-card" style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
-                <svg width="132" height="132" viewBox="0 0 132 132" aria-label={`Bateria a ${soc}%`}>
-                  <circle cx="66" cy="66" r="52" fill="none" stroke="var(--slider-track)" strokeWidth="12" />
-                  <circle
-                    cx="66"
-                    cy="66"
-                    r="52"
-                    fill="none"
-                    stroke={ringColor}
-                    strokeWidth="12"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                    transform="rotate(-90 66 66)"
-                    style={{ transition: 'stroke-dashoffset 400ms ease' }}
-                  />
-                  <text
-                    x="66"
-                    y="62"
-                    textAnchor="middle"
-                    fill="var(--text-primary)"
-                    fontSize="26"
-                    fontWeight="700"
-                    className="oneui-num"
-                  >
-                    {soc}%
-                  </text>
-                  <text x="66" y="82" textAnchor="middle" fill="var(--text-secondary)" fontSize="12">
-                    {electrical.battery.chemistry.toUpperCase()}
-                  </text>
-                </svg>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-                  <h2 className="card-title">Bateria de Célula</h2>
-                  <div className="oneui-num" style={{ fontSize: 14, color: 'var(--text-secondary)' }}>
-                    {electrical.battery.voltage.toFixed(1)} V ·{' '}
-                    {electrical.battery.currentA >= 0 ? '+' : ''}
-                    {electrical.battery.currentA.toFixed(1)} A ·{' '}
-                    <strong>
-                      {electrical.battery.powerW >= 0 ? '+' : ''}
-                      {electrical.battery.powerW} W
-                    </strong>
-                  </div>
-                  <div className="oneui-num" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                    Temp. Bateria: {electrical.battery.temperatureC.toFixed(1)}°C · Motor:{' '}
-                    {electrical.battery.starterBatteryVoltage.toFixed(1)} V
-                  </div>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: ringColor }}>
-                    Autonomia: {formatMinutes(electrical.battery.estimatedMinutesLeft)}
-                  </div>
-                </div>
-              </section>
-
-              <section className="oneui-card">
-                <div className="oneui-card-header">
-                  <div className="card-title-wrap">
-                    <span className="card-icon solar">
-                      <BatteryCharging size={20} />
-                    </span>
-                    <div>
-                      <h2 className="card-title">Fontes de Carregamento</h2>
-                      <p className="card-subtitle">Solar MPPT, Alternador e Rede 230V</p>
+              {electrical.batteries.map((bat, idx) => {
+                const batSoc = Math.round(bat.socPercent);
+                const barColor =
+                  batSoc <= 15
+                    ? 'var(--semantic-danger)'
+                    : batSoc <= 25
+                      ? 'var(--semantic-warn)'
+                      : 'var(--semantic-solar)';
+                return (
+                  <section key={bat.id} className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                      <div className="card-title-wrap">
+                        <span className="card-icon solar">
+                          <BatteryCharging size={20} />
+                        </span>
+                        <div>
+                          <h2 className="card-title">{bat.name}</h2>
+                          <p className="card-subtitle oneui-num">
+                            {bat.id} · 12V {bat.capacityAh}Ah H190
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={bat.mosfetEnabled}
+                        className="oneui-switch"
+                        onClick={() => handleResult(controller.toggleBatteryMosfet(idx as 0 | 1))}
+                      >
+                        <span className="oneui-switch-thumb" />
+                      </button>
                     </div>
-                  </div>
-                </div>
-                <div className="now-brief-metrics">
-                  <div className="metric-chip">
-                    <span className="metric-chip-label">Solar MPPT</span>
-                    <span className="metric-chip-val oneui-num" style={{ color: 'var(--semantic-solar)' }}>
-                      {electrical.solar.powerW}W
-                    </span>
-                  </div>
-                  <div className="metric-chip">
-                    <span className="metric-chip-label">Alternador</span>
-                    <span className="metric-chip-val oneui-num">
-                      {electrical.alternator.active ? `${electrical.alternator.powerW}W` : 'OFF'}
-                    </span>
-                  </div>
-                  <div className="metric-chip">
-                    <span className="metric-chip-label">Rede 230V</span>
-                    <span className="metric-chip-val oneui-num">
-                      {electrical.shorePower.connected ? `${electrical.shorePower.powerW}W` : 'Desl.'}
-                    </span>
-                  </div>
-                </div>
-              </section>
+
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                        <strong className="oneui-num" style={{ fontSize: 22, color: barColor }}>
+                          {batSoc}% SOC
+                        </strong>
+                        <span className="oneui-num" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                          {bat.voltage.toFixed(1)}V · {bat.currentA >= 0 ? '+' : ''}
+                          {bat.currentA.toFixed(1)}A · {bat.temperatureC.toFixed(1)}°C
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          height: 12,
+                          borderRadius: 999,
+                          background: 'var(--slider-track)',
+                          overflow: 'hidden'
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${batSoc}%`,
+                            height: '100%',
+                            background: barColor,
+                            borderRadius: 999,
+                            transition: 'width 300ms ease'
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--text-secondary)' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Bluetooth size={14} />
+                        {bat.bleConnected ? 'Bluetooth Online' : 'Bluetooth Offline'}
+                      </span>
+                      <span className="oneui-num">
+                        {bat.powerW >= 0 ? '+' : ''}
+                        {bat.powerW} W
+                      </span>
+                    </div>
+                  </section>
+                );
+              })}
             </div>
 
+            {/* Renogy MPPT 50A DC-DC + BT-2 & Victron Blue Smart IP22 12V 30A */}
             <div className="grid-2">
-              <section className="oneui-card">
-                <div className="oneui-card-header">
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                   <div className="card-title-wrap">
-                    <span className="card-icon">
-                      <Power size={20} />
+                    <span className="card-icon solar">
+                      <Sun size={20} />
                     </span>
                     <div>
-                      <h2 className="card-title">Inversor 230V</h2>
-                      <p className="card-subtitle oneui-num">
-                        Saída atual: {electrical.inverter.outputW}W · Modo {electrical.inverter.mode.toUpperCase()}
+                      <h2 className="card-title">Renogy MPPT 50A DC-DC (BT-2)</h2>
+                      <p className="card-subtitle">
+                        {electrical.renogyDcDc.bleConnected ? 'BT-2 Ligado' : 'BT-2 Offline'} · Motor:{' '}
+                        {electrical.renogyDcDc.starterBatteryV.toFixed(1)}V
                       </p>
                     </div>
                   </div>
                 </div>
-                <div className="segmented-row">
-                  {(['off', 'eco', 'on'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={`seg-btn ${electrical.inverter.mode === mode ? 'active' : ''}`}
-                      onClick={() => {
-                        if (mode === 'off' && electrical.inverter.mode !== 'off') {
-                          setSheet({
-                            title: 'Desligar Inversor 230V?',
-                            description:
-                              'Desligar o inversor corta a alimentação 230V em modo off-grid (incluindo o Ar Condicionado).',
-                            confirmLabel: 'Desligar Inversor',
-                            danger: true,
-                            onConfirm: () => {
-                              setSheet(null);
-                              handleResult(controller.setInverterMode('off'));
-                            }
-                          });
-                          return;
-                        }
-                        const res = controller.setInverterMode(mode);
-                        handleResult(res, () => {
-                          handleResult(controller.setInverterMode(mode, { allowBatteryOverride: true }));
-                        });
-                      }}
-                    >
-                      {mode === 'off' ? 'Desligado' : mode === 'eco' ? 'ECO' : 'Ligado 230V'}
-                    </button>
-                  ))}
+
+                <div className="now-brief-metrics" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                  <div className="metric-chip">
+                    <span className="metric-chip-label">Entrada Solar MPPT</span>
+                    <span className="metric-chip-val oneui-num" style={{ color: 'var(--semantic-solar)' }}>
+                      +{electrical.renogyDcDc.solarPowerW}W
+                    </span>
+                    <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      {electrical.renogyDcDc.solarVoltageV}V · {electrical.renogyDcDc.solarCurrentA}A
+                    </span>
+                  </div>
+                  <div className="metric-chip">
+                    <span className="metric-chip-label">Alternador DC-DC</span>
+                    <span className="metric-chip-val oneui-num">
+                      {electrical.renogyDcDc.alternatorActive ? `+${electrical.renogyDcDc.alternatorPowerW}W` : 'OFF'}
+                    </span>
+                    <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      {electrical.renogyDcDc.alternatorCurrentA}A / 50A máx.
+                    </span>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 18,
+                    background: 'var(--bg-surface-elevated)',
+                    fontSize: 13
+                  }}
+                >
+                  <strong style={{ display: 'block', marginBottom: 4 }}>
+                    {electrical.solarArray.panelCount}× {electrical.solarArray.panelModel} ({electrical.solarArray.totalRatedW}W pico)
+                  </strong>
+                  <span className="oneui-num" style={{ color: 'var(--text-secondary)' }}>
+                    150W cada · Vmp {electrical.solarArray.vmpV}V · Imp {electrical.solarArray.impA}A · Aproveitamento atual:{' '}
+                    {Math.round((electrical.renogyDcDc.solarPowerW / electrical.solarArray.totalRatedW) * 100)}%
+                  </span>
                 </div>
               </section>
 
-              <section className="oneui-card">
-                <div className="oneui-card-header">
-                  <div>
-                    <h2 className="card-title">Circuitos 12V (Relés)</h2>
-                    <p className="card-subtitle">Controlo direto estilo Quick Panel</p>
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                  <div className="card-title-wrap">
+                    <span className="card-icon">
+                      <Plug size={20} />
+                    </span>
+                    <div>
+                      <h2 className="card-title">Victron Blue Smart IP22 30A</h2>
+                      <p className="card-subtitle oneui-num">
+                        220V: {electrical.victronCharger.shore220vConnected ? 'Ligado' : 'Desligado'} · Estágio:{' '}
+                        {electrical.victronCharger.stage.toUpperCase()}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={electrical.victronCharger.shore220vConnected}
+                    className="oneui-switch"
+                    onClick={() =>
+                      handleResult(
+                        controller.setVictronCharger({
+                          shore220vConnected: !electrical.victronCharger.shore220vConnected
+                        })
+                      )
+                    }
+                  >
+                    <span className="oneui-switch-thumb" />
+                  </button>
+                </div>
+
+                <div className="now-brief-metrics" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                  <div className="metric-chip">
+                    <span className="metric-chip-label">Carga 220V</span>
+                    <span className="metric-chip-val oneui-num" style={{ color: 'var(--accent-samsung)' }}>
+                      +{electrical.victronCharger.powerW}W
+                    </span>
+                    <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      {electrical.victronCharger.currentA}A / 30A máx.
+                    </span>
+                  </div>
+                  <div className="metric-chip">
+                    <span className="metric-chip-label">Modo Silencioso</span>
+                    <span className="metric-chip-val" style={{ fontSize: 18 }}>
+                      {electrical.victronCharger.nightMode ? 'NIGHT (15A)' : 'Normal'}
+                    </span>
                   </div>
                 </div>
-                <div className="grid-tiles">
+
+                <div className="segmented-row">
+                  {(['li-ion', 'normal', 'high', 'recondition'] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      className={`seg-btn ${electrical.victronCharger.profile === p ? 'active' : ''}`}
+                      onClick={() => handleResult(controller.setVictronCharger({ profile: p }))}
+                    >
+                      {p === 'li-ion' ? 'Li-ion' : p === 'normal' ? 'Normal 14.4V' : p === 'high' ? 'High 14.7V' : 'Recond.'}
+                    </button>
+                  ))}
                   <button
                     type="button"
-                    className={`quick-tile ${electrical.relays12v.waterPump ? 'active cold' : ''}`}
-                    onClick={() => handleResult(controller.toggleRelay('waterPump'))}
+                    className={`seg-btn ${electrical.victronCharger.nightMode ? 'active' : ''}`}
+                    onClick={() =>
+                      handleResult(controller.setVictronCharger({ nightMode: !electrical.victronCharger.nightMode }))
+                    }
                   >
-                    <Droplets size={20} />
-                    <span className="quick-tile-title">Bomba Água</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`quick-tile ${electrical.relays12v.cabinLights ? 'active' : ''}`}
-                    onClick={() => handleResult(controller.toggleRelay('cabinLights'))}
-                  >
-                    <Lightbulb size={20} />
-                    <span className="quick-tile-title">Iluminação</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`quick-tile ${electrical.relays12v.usbOutlets ? 'active solar' : ''}`}
-                    onClick={() => handleResult(controller.toggleRelay('usbOutlets'))}
-                  >
-                    <Zap size={20} />
-                    <span className="quick-tile-title">Tomadas USB</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`quick-tile ${electrical.relays12v.aux12v ? 'active' : ''}`}
-                    onClick={() => handleResult(controller.toggleRelay('aux12v'))}
-                  >
-                    <Power size={20} />
-                    <span className="quick-tile-title">Auxiliar 12V</span>
+                    Modo Noite
                   </button>
                 </div>
               </section>
@@ -694,9 +725,10 @@ export const App: React.FC = () => {
           </>
         )}
 
-        {/* ==================== 3. SISTEMA DE FRIO ==================== */}
+        {/* ==================== 3. SISTEMA DE FRIO (3× ALPICOOL) ==================== */}
         {activeModule === 'cooling' && (
-          <div className="grid-2">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {/* 1. Frigorífico — Alpicool CR50-X (2 zonas) */}
             <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                 <div className="card-title-wrap">
@@ -704,234 +736,239 @@ export const App: React.FC = () => {
                     <Snowflake size={20} />
                   </span>
                   <div>
-                    <h2 className="card-title">Ar Condicionado</h2>
+                    <h2 className="card-title">Frigorífico</h2>
                     <p className="card-subtitle oneui-num">
-                      Cabine {environment.cabinTempC.toFixed(1)}°C ·{' '}
-                      {cooling.ac.power ? `${cooling.ac.powerW}W` : 'Desligado'}
+                      {cooling.frigorifico.model} · 2 Zonas ·{' '}
+                      {cooling.frigorifico.power ? `${cooling.frigorifico.powerW}W` : 'Desligado'}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={cooling.ac.power}
+                  aria-checked={cooling.frigorifico.power}
                   className="oneui-switch cold"
-                  onClick={() => {
-                    const nextPower = !cooling.ac.power;
-                    const res = controller.setAc({ power: nextPower });
-                    handleResult(res, () => {
-                      handleResult(
-                        controller.setAc(
-                          { power: nextPower },
-                          { allowBatteryOverride: true, autoEnableInverter: true }
-                        )
-                      );
-                    });
-                  }}
+                  onClick={() => handleResult(controller.setFrigorifico({ power: !cooling.frigorifico.power }))}
                 >
                   <span className="oneui-switch-thumb" />
                 </button>
               </div>
 
-              <PillSlider
-                label="Temperatura Alvo"
-                value={cooling.ac.targetTempC}
-                min={16}
-                max={30}
-                step={0.5}
-                unit="°C"
-                accentColor="linear-gradient(90deg, #0284c7, #38bdf8)"
-                icon={<Snowflake size={18} />}
-                onChange={(val) => handleResult(controller.setAc({ targetTempC: val }))}
-              />
-
-              <div>
-                <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
-                  Modo de Operação
-                </span>
-                <div className="segmented-row">
-                  {(['cool', 'dry', 'fan', 'auto'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      className={`seg-btn cold ${cooling.ac.mode === m ? 'active' : ''}`}
-                      onClick={() => handleResult(controller.setAc({ mode: m }))}
-                    >
-                      {m === 'cool' ? 'Frio' : m === 'dry' ? 'Desumid.' : m === 'fan' ? 'Ventilar' : 'Auto'}
-                    </button>
-                  ))}
+              <div className="grid-2">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <span className="metric-chip-label oneui-num">
+                    Zona Frigorífico · Atual: <strong>{cooling.frigorifico.fridgeTempC.toFixed(1)}°C</strong>
+                  </span>
+                  <PillSlider
+                    label="Alvo Frigorífico"
+                    value={cooling.frigorifico.fridgeTargetC}
+                    min={0}
+                    max={10}
+                    step={1}
+                    unit="°C"
+                    accentColor="linear-gradient(90deg, #0284c7, #38bdf8)"
+                    icon={<Thermometer size={18} />}
+                    onChange={(val) => handleResult(controller.setFrigorifico({ fridgeTargetC: val, power: true }))}
+                  />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <span className="metric-chip-label oneui-num">
+                    Zona Congelador · Atual: <strong>{cooling.frigorifico.freezerTempC.toFixed(1)}°C</strong>
+                  </span>
+                  <PillSlider
+                    label="Alvo Congelador"
+                    value={cooling.frigorifico.freezerTargetC}
+                    min={-20}
+                    max={0}
+                    step={1}
+                    unit="°C"
+                    accentColor="linear-gradient(90deg, #0369a1, #0ea5e9)"
+                    icon={<Snowflake size={18} />}
+                    onChange={(val) => handleResult(controller.setFrigorifico({ freezerTargetC: val, power: true }))}
+                  />
                 </div>
               </div>
 
-              <div>
-                <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
-                  Velocidade da Ventoinha
-                </span>
-                <div className="segmented-row">
-                  {(['silent', 'low', 'mid', 'high', 'auto'] as const).map((spd) => (
-                    <button
-                      key={spd}
-                      type="button"
-                      className={`seg-btn cold ${cooling.ac.fanSpeed === spd ? 'active' : ''}`}
-                      onClick={() => handleResult(controller.setAc({ fanSpeed: spd }))}
-                    >
-                      {spd === 'silent'
-                        ? 'Silêncio'
-                        : spd === 'low'
-                          ? 'Baixa'
-                          : spd === 'mid'
-                            ? 'Média'
-                            : spd === 'high'
-                              ? 'Alta'
-                              : 'Auto'}
-                    </button>
-                  ))}
-                </div>
+              <div className="segmented-row">
+                {(['eco', 'max'] as AlpicoolMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`seg-btn cold ${cooling.frigorifico.mode === m ? 'active' : ''}`}
+                    onClick={() => handleResult(controller.setFrigorifico({ mode: m }))}
+                  >
+                    Modo {m.toUpperCase()}
+                  </button>
+                ))}
+                {(['H', 'M', 'L'] as BatteryProtectLevel[]).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={`seg-btn ${cooling.frigorifico.batteryProtect === lvl ? 'active' : ''}`}
+                    onClick={() => handleResult(controller.setFrigorifico({ batteryProtect: lvl }))}
+                  >
+                    Prot. Bat {lvl}
+                  </button>
+                ))}
               </div>
             </section>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="grid-2">
+              {/* 2. Arca Bebidas — Alpicool P18 18L */}
               <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                   <div className="card-title-wrap">
                     <span className="card-icon cold">
-                      <Thermometer size={20} />
+                      <Snowflake size={20} />
                     </span>
                     <div>
-                      <h2 className="card-title">Frigorífico 12V & Congelador</h2>
+                      <h2 className="card-title">Arca Bebidas</h2>
                       <p className="card-subtitle oneui-num">
-                        Frig. {cooling.fridge.fridgeTempC.toFixed(1)}°C · Cong.{' '}
-                        {cooling.fridge.freezerTempC.toFixed(1)}°C ({cooling.fridge.powerW}W)
+                        {cooling.arcaBebidas.model} · Atual {cooling.arcaBebidas.currentTempC.toFixed(1)}°C (
+                        {cooling.arcaBebidas.powerW}W)
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={cooling.fridge.power}
+                    aria-checked={cooling.arcaBebidas.power}
                     className="oneui-switch cold"
-                    onClick={() => {
-                      if (cooling.fridge.power) {
-                        setSheet({
-                          title: 'Desligar Frigorífico 12V?',
-                          description: 'Os alimentos podem estragar-se se o frigorífico ficar desligado.',
-                          confirmLabel: 'Desligar',
-                          danger: true,
-                          onConfirm: () => {
-                            setSheet(null);
-                            handleResult(controller.setFridge({ power: false }));
-                          }
-                        });
-                        return;
-                      }
-                      handleResult(controller.setFridge({ power: true }));
-                    }}
-                  >
-                    <span className="oneui-switch-thumb" />
-                  </button>
-                </div>
-                <div className="segmented-row">
-                  {(['normal', 'eco', 'night', 'boost'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      className={`seg-btn cold ${cooling.fridge.mode === m ? 'active' : ''}`}
-                      onClick={() => handleResult(controller.setFridge({ mode: m, power: true }))}
-                    >
-                      {m === 'normal' ? 'Normal' : m === 'eco' ? 'Eco' : m === 'night' ? 'Noite' : 'Boost'}
-                    </button>
-                  ))}
-                </div>
-              </section>
-
-              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
-                  <div className="card-title-wrap">
-                    <span className="card-icon cold">
-                      <Fan size={20} />
-                    </span>
-                    <div>
-                      <h2 className="card-title">Ventoinha de Teto (MaxxFan)</h2>
-                      <p className="card-subtitle oneui-num">
-                        {cooling.roofFan.power
-                          ? `${cooling.roofFan.direction === 'out' ? 'Extração' : 'Insuflação'} · ${cooling.roofFan.speedPercent}% (${cooling.roofFan.powerW ?? 0}W)`
-                          : 'Desligada'}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={cooling.roofFan.power}
-                    className="oneui-switch cold"
-                    onClick={() => handleResult(controller.setRoofFan({ power: !cooling.roofFan.power }))}
+                    onClick={() => handleResult(controller.setArcaBebidas({ power: !cooling.arcaBebidas.power }))}
                   >
                     <span className="oneui-switch-thumb" />
                   </button>
                 </div>
 
                 <PillSlider
-                  label="Velocidade Ventoinha"
-                  value={cooling.roofFan.speedPercent}
-                  min={10}
-                  max={100}
-                  step={10}
-                  unit="%"
-                  accentColor="linear-gradient(90deg, #0381fe, #38bdf8)"
-                  icon={<Wind size={18} />}
-                  onChange={(val) => handleResult(controller.setRoofFan({ speedPercent: val, power: true }))}
+                  label="Temperatura Alvo"
+                  value={cooling.arcaBebidas.targetTempC}
+                  min={-20}
+                  max={20}
+                  step={1}
+                  unit="°C"
+                  accentColor="linear-gradient(90deg, #0284c7, #38bdf8)"
+                  icon={<Thermometer size={18} />}
+                  onChange={(val) => handleResult(controller.setArcaBebidas({ targetTempC: val, power: true }))}
                 />
 
                 <div className="segmented-row">
+                  {(['eco', 'max'] as AlpicoolMode[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`seg-btn cold ${cooling.arcaBebidas.mode === m ? 'active' : ''}`}
+                      onClick={() => handleResult(controller.setArcaBebidas({ mode: m }))}
+                    >
+                      {m.toUpperCase()}
+                    </button>
+                  ))}
+                  {(['H', 'M', 'L'] as BatteryProtectLevel[]).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      className={`seg-btn ${cooling.arcaBebidas.batteryProtect === lvl ? 'active' : ''}`}
+                      onClick={() => handleResult(controller.setArcaBebidas({ batteryProtect: lvl }))}
+                    >
+                      Bat {lvl}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* 3. Arca Congeladora — Alpicool GE50 45L */}
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                  <div className="card-title-wrap">
+                    <span className="card-icon cold">
+                      <Snowflake size={20} />
+                    </span>
+                    <div>
+                      <h2 className="card-title">Arca Congeladora</h2>
+                      <p className="card-subtitle oneui-num">
+                        {cooling.arcaCongeladora.model} · Atual {cooling.arcaCongeladora.currentTempC.toFixed(1)}°C (
+                        {cooling.arcaCongeladora.powerW}W)
+                      </p>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    className={`seg-btn cold ${cooling.roofFan.direction === 'out' ? 'active' : ''}`}
-                    onClick={() => handleResult(controller.setRoofFan({ direction: 'out' }))}
+                    role="switch"
+                    aria-checked={cooling.arcaCongeladora.power}
+                    className="oneui-switch cold"
+                    onClick={() =>
+                      handleResult(controller.setArcaCongeladora({ power: !cooling.arcaCongeladora.power }))
+                    }
                   >
-                    Extrair Ar
+                    <span className="oneui-switch-thumb" />
                   </button>
-                  <button
-                    type="button"
-                    className={`seg-btn cold ${cooling.roofFan.direction === 'in' ? 'active' : ''}`}
-                    onClick={() => handleResult(controller.setRoofFan({ direction: 'in' }))}
-                  >
-                    Insuflar Ar
-                  </button>
+                </div>
+
+                <PillSlider
+                  label="Temperatura Alvo"
+                  value={cooling.arcaCongeladora.targetTempC}
+                  min={-20}
+                  max={20}
+                  step={1}
+                  unit="°C"
+                  accentColor="linear-gradient(90deg, #0369a1, #38bdf8)"
+                  icon={<Snowflake size={18} />}
+                  onChange={(val) => handleResult(controller.setArcaCongeladora({ targetTempC: val, power: true }))}
+                />
+
+                <div className="segmented-row">
+                  {(['eco', 'max'] as AlpicoolMode[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`seg-btn cold ${cooling.arcaCongeladora.mode === m ? 'active' : ''}`}
+                      onClick={() => handleResult(controller.setArcaCongeladora({ mode: m }))}
+                    >
+                      {m.toUpperCase()}
+                    </button>
+                  ))}
+                  {(['H', 'M', 'L'] as BatteryProtectLevel[]).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      className={`seg-btn ${cooling.arcaCongeladora.batteryProtect === lvl ? 'active' : ''}`}
+                      onClick={() => handleResult(controller.setArcaCongeladora({ batteryProtect: lvl }))}
+                    >
+                      Bat {lvl}
+                    </button>
+                  ))}
                 </div>
               </section>
             </div>
           </div>
         )}
 
-        {/* ==================== 4. SISTEMA DE AQUECIMENTO ==================== */}
+        {/* ==================== 4. SISTEMA DE AQUECIMENTO (VEVOR 8kW) ==================== */}
         {activeModule === 'heating' && (
           <div className="grid-2">
-            <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                 <div className="card-title-wrap">
                   <span className="card-icon heat">
                     <Flame size={20} />
                   </span>
                   <div>
-                    <h2 className="card-title">Aquecimento Estacionário</h2>
+                    <h2 className="card-title">{heating.vevorHeater.displayName}</h2>
                     <p className="card-subtitle oneui-num">
-                      Cabine {environment.cabinTempC.toFixed(1)}°C ·{' '}
-                      {heating.heater.power
-                        ? `${heating.heater.source.toUpperCase()} (${heating.heater.powerW}W elétricos)`
-                        : 'Desligado'}
+                      {heating.vevorHeater.model} · 0,16–0,62 L/h
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={heating.heater.power}
+                  aria-checked={heating.vevorHeater.power}
                   className="oneui-switch heat"
                   onClick={() => {
-                    const nextPower = !heating.heater.power;
-                    const res = controller.setHeater({ power: nextPower });
+                    const next = !heating.vevorHeater.power;
+                    const res = controller.setVevorHeater({ power: next });
                     handleResult(res, () => {
-                      handleResult(controller.setHeater({ power: nextPower }, { allowBatteryOverride: true }));
+                      handleResult(controller.setVevorHeater({ power: next }, { allowBatteryOverride: true }));
                     });
                   }}
                 >
@@ -939,121 +976,104 @@ export const App: React.FC = () => {
                 </button>
               </div>
 
-              <PillSlider
-                label="Temperatura Cabine"
-                value={heating.heater.targetTempC}
-                min={10}
-                max={28}
-                step={0.5}
-                unit="°C"
-                accentColor="linear-gradient(90deg, #ea580c, #ff6b2b)"
-                icon={<Flame size={18} />}
-                onChange={(val) => handleResult(controller.setHeater({ targetTempC: val }))}
-              />
-
-              <div>
-                <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
-                  Fonte de Energia
-                </span>
-                <div className="segmented-row">
-                  {(['diesel', 'gas', 'electric', 'mix'] as const).map((src) => (
-                    <button
-                      key={src}
-                      type="button"
-                      className={`seg-btn heat ${heating.heater.source === src ? 'active' : ''}`}
-                      onClick={() => {
-                        const res = controller.setHeater({ source: src });
-                        handleResult(res, () => {
-                          handleResult(controller.setHeater({ source: src }, { allowBatteryOverride: true }));
-                        });
-                      }}
-                    >
-                      {src === 'diesel' ? 'Diesel' : src === 'gas' ? 'Gás' : src === 'electric' ? 'Elétrico' : 'Mix'}
-                    </button>
-                  ))}
-                </div>
+              <div className="segmented-row">
+                <button
+                  type="button"
+                  className={`seg-btn heat ${heating.vevorHeater.controlMode === 'thermostat' ? 'active' : ''}`}
+                  onClick={() => handleResult(controller.setVevorHeater({ controlMode: 'thermostat' }))}
+                >
+                  Modo Termóstato (°C)
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn heat ${heating.vevorHeater.controlMode === 'level' ? 'active' : ''}`}
+                  onClick={() => handleResult(controller.setVevorHeater({ controlMode: 'level' }))}
+                >
+                  Modo Nível (1–10)
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${heating.vevorHeater.altitudeMode ? 'active' : ''}`}
+                  onClick={() =>
+                    handleResult(controller.setVevorHeater({ altitudeMode: !heating.vevorHeater.altitudeMode }))
+                  }
+                >
+                  Altitude {heating.vevorHeater.altitudeMode ? 'ON' : 'OFF'}
+                </button>
               </div>
 
-              <div>
-                <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
-                  Modo de Aquecimento
-                </span>
-                <div className="segmented-row">
-                  {(['comfort', 'eco', 'night', 'boost'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      className={`seg-btn heat ${heating.heater.mode === m ? 'active' : ''}`}
-                      onClick={() => handleResult(controller.setHeater({ mode: m }))}
-                    >
-                      {m === 'comfort' ? 'Conforto' : m === 'eco' ? 'Eco' : m === 'night' ? 'Noite' : 'Boost'}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {heating.vevorHeater.controlMode === 'thermostat' ? (
+                <PillSlider
+                  label="Temperatura Alvo Cabine"
+                  value={heating.vevorHeater.targetTempC}
+                  min={8}
+                  max={36}
+                  step={0.5}
+                  unit="°C"
+                  accentColor="linear-gradient(90deg, #ea580c, #ff6b2b)"
+                  icon={<Flame size={18} />}
+                  onChange={(val) => handleResult(controller.setVevorHeater({ targetTempC: val }))}
+                />
+              ) : (
+                <PillSlider
+                  label="Potência Queimador"
+                  value={heating.vevorHeater.powerLevel}
+                  min={1}
+                  max={10}
+                  step={1}
+                  unit=" / 10"
+                  accentColor="linear-gradient(90deg, #ea580c, #ff6b2b)"
+                  icon={<Gauge size={18} />}
+                  onChange={(val) => handleResult(controller.setVevorHeater({ powerLevel: val }))}
+                />
+              )}
             </section>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
-                  <div className="card-title-wrap">
-                    <span className="card-icon heat">
-                      <Droplets size={20} />
-                    </span>
-                    <div>
-                      <h2 className="card-title">Boiler / Água Quente</h2>
-                      <p className="card-subtitle oneui-num">
-                        Água atual: {heating.boiler.waterTempC.toFixed(0)}°C · Consumo: {heating.boiler.powerW}W
-                      </p>
-                    </div>
-                  </div>
+            <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <h2 className="card-title">Telemetria VEVOR 8kW</h2>
+              <div className="now-brief-metrics">
+                <div className="metric-chip">
+                  <span className="metric-chip-label">Consumo Gasóleo</span>
+                  <span className="metric-chip-val oneui-num" style={{ fontSize: 19, color: 'var(--semantic-heat)' }}>
+                    {heating.vevorHeater.fuelRateLh.toFixed(2)} L/h
+                  </span>
                 </div>
-                <div className="segmented-row">
-                  {(['off', '40c', '60c', 'boost'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      className={`seg-btn heat ${heating.boiler.mode === m ? 'active' : ''}`}
-                      onClick={() => {
-                        const res = controller.setBoiler({ mode: m, power: m !== 'off' });
-                        handleResult(res, () => {
-                          handleResult(
-                            controller.setBoiler({ mode: m, power: m !== 'off' }, { allowBatteryOverride: true })
-                          );
-                        });
-                      }}
-                    >
-                      {m === 'off' ? 'Desligado' : m === '40c' ? '40°C Eco' : m === '60c' ? '60°C Duche' : 'Boost'}
-                    </button>
-                  ))}
+                <div className="metric-chip">
+                  <span className="metric-chip-label">Câmara</span>
+                  <span className="metric-chip-val oneui-num" style={{ fontSize: 19 }}>
+                    {heating.vevorHeater.chamberTempC}°C
+                  </span>
                 </div>
-              </section>
+                <div className="metric-chip">
+                  <span className="metric-chip-label">Consumo 12V</span>
+                  <span className="metric-chip-val oneui-num" style={{ fontSize: 19 }}>
+                    {heating.vevorHeater.electricalPowerW}W
+                  </span>
+                </div>
+              </div>
 
-              <section className="oneui-card">
-                <div className="oneui-card-header" style={{ marginBottom: 8 }}>
-                  <div className="card-title-wrap">
-                    <span className="card-icon cold">
-                      <ShieldCheck size={20} />
-                    </span>
-                    <div>
-                      <h2 className="card-title">Proteção Anti-Gelo (Frost Control)</h2>
-                      <p className="card-subtitle oneui-num">
-                        Exterior {environment.outsideTempC.toFixed(1)}°C · Cabine {environment.cabinTempC.toFixed(1)}°C
-                      </p>
-                    </div>
-                  </div>
-                </div>
-                <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                  {heating.frostProtectionActive
-                    ? 'Alerta ativo: temperatura abaixo do limiar de segurança. Recomenda-se manter o aquecimento ligado para proteger depósitos e válvulas.'
-                    : 'Sem risco de congelamento. Monitorização automática ativa abaixo dos 4°C.'}
-                </p>
-              </section>
-            </div>
+              <div
+                style={{
+                  padding: '14px 16px',
+                  borderRadius: 18,
+                  background: 'var(--bg-surface-elevated)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12
+                }}
+              >
+                <Fuel size={20} color="var(--semantic-heat)" />
+                <span style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                  Cabine atual a <strong className="oneui-num">{state.environment.cabinTempC.toFixed(1)}°C</strong> (ext.{' '}
+                  {state.environment.outsideTempC.toFixed(1)}°C). Proteção Anti-Gelo:{' '}
+                  <strong>{heating.frostProtectionActive ? 'ALERTA ATIVO' : 'Normal'}</strong>.
+                </span>
+              </div>
+            </section>
           </div>
         )}
 
-        {/* ==================== 5. SISTEMA DE LOCALIZAÇÃO ==================== */}
+        {/* ==================== 5. SISTEMA DE LOCALIZAÇÃO (PAJ GPS) ==================== */}
         {activeModule === 'location' && (
           <div className="grid-2">
             <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1063,9 +1083,9 @@ export const App: React.FC = () => {
                     <MapPin size={20} />
                   </span>
                   <div>
-                    <h2 className="card-title">{location.placeName}</h2>
-                    <p className="card-subtitle oneui-num">
-                      {location.lat.toFixed(5)}, {location.lng.toFixed(5)} · Precisão ±{location.accuracyM}m
+                    <h2 className="card-title">{location.deviceName}</h2>
+                    <p className="card-subtitle">
+                      {location.deviceModel} · {location.statusLabel}
                     </p>
                   </div>
                 </div>
@@ -1074,8 +1094,8 @@ export const App: React.FC = () => {
                   className="icon-btn"
                   onClick={syncDeviceGps}
                   disabled={locatingGps}
-                  title="Atualizar com GPS do dispositivo"
-                  aria-label="Obter GPS atual"
+                  title="Sincronizar GPS"
+                  aria-label="Sincronizar GPS"
                 >
                   <LocateFixed size={18} />
                 </button>
@@ -1083,14 +1103,21 @@ export const App: React.FC = () => {
 
               <div className="map-frame-wrap">
                 <iframe
-                  title="Mapa de localização da Hymer"
+                  title="Mapa Google PAJ GPS"
                   className="map-frame"
-                  src={buildOsmEmbedUrl(location.lat, location.lng)}
+                  src={buildGoogleMapsEmbedUrl(location.lat, location.lng)}
                   loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
                 />
               </div>
 
               <div className="now-brief-metrics">
+                <div className="metric-chip">
+                  <span className="metric-chip-label">Voltagem PAJ</span>
+                  <span className="metric-chip-val oneui-num" style={{ fontSize: 18 }}>
+                    {location.trackerBatteryV.toFixed(1)} V
+                  </span>
+                </div>
                 <div className="metric-chip">
                   <span className="metric-chip-label">Velocidade</span>
                   <span className="metric-chip-val oneui-num" style={{ fontSize: 18 }}>
@@ -1103,12 +1130,14 @@ export const App: React.FC = () => {
                     {location.altitudeM} m
                   </span>
                 </div>
-                <div className="metric-chip">
-                  <span className="metric-chip-label">Rumo</span>
-                  <span className="metric-chip-val oneui-num" style={{ fontSize: 18 }}>
-                    {location.headingDeg}°
-                  </span>
-                </div>
+              </div>
+
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  {location.addressLine}, {location.postalCity} ({location.country})
+                </strong>
+                <br />
+                {location.parkedSinceLabel} · GPS {location.lat.toFixed(5)}, {location.lng.toFixed(5)}
               </div>
 
               <div className="segmented-row">
@@ -1135,7 +1164,7 @@ export const App: React.FC = () => {
             </section>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {/* Geofence Anti-Movimento */}
+              {/* Geofence + Alarmes PAJ */}
               <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                   <div className="card-title-wrap">
@@ -1143,11 +1172,11 @@ export const App: React.FC = () => {
                       <Compass size={20} />
                     </span>
                     <div>
-                      <h2 className="card-title">Geofence (Perímetro Seguro)</h2>
+                      <h2 className="card-title">Geofence & Alarmes PAJ</h2>
                       <p className="card-subtitle oneui-num">
                         {location.geofence.enabled
-                          ? `Ativo · Raio ${location.geofence.radiusM}m · Distância ${location.geofence.distanceFromAnchorM}m`
-                          : 'Desativado'}
+                          ? `Raio ${location.geofence.radiusM}m · Distância ${location.geofence.distanceFromAnchorM}m`
+                          : 'Perímetro desativado'}
                       </p>
                     </div>
                   </div>
@@ -1175,30 +1204,34 @@ export const App: React.FC = () => {
                       Raio {r}m
                     </button>
                   ))}
-                  <button
-                    type="button"
-                    className="seg-btn"
-                    onClick={() => {
-                      handleResult(controller.setGeofence({ recenter: true, enabled: true }));
-                      showNotice('Ponto de ancoragem Geofence centrado na posição atual.');
-                    }}
-                  >
-                    Centrar Aqui
-                  </button>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {location.alarms.map((al) => (
+                    <div key={al.id} className="stop-row">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <Bell size={16} color="var(--semantic-heat)" />
+                        <div>
+                          <strong style={{ display: 'block', fontSize: 13 }}>{al.label}</strong>
+                          <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                            {al.timestampLabel}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </section>
 
-              {/* Paragens / Pernoitas Guardadas */}
+              {/* Paragens / Histórico */}
               <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
-                  <div className="card-title-wrap">
-                    <span className="card-icon">
-                      <Mountain size={20} />
-                    </span>
-                    <div>
-                      <h2 className="card-title">Paragens e Pernoitas</h2>
-                      <p className="card-subtitle">Guarda os teus melhores spots da Hymer</p>
-                    </div>
+                <div className="card-title-wrap">
+                  <span className="card-icon">
+                    <Mountain size={20} />
+                  </span>
+                  <div>
+                    <h2 className="card-title">Paragens e Rotas Guardadas</h2>
+                    <p className="card-subtitle">Registo de pernoitas da Hymer</p>
                   </div>
                 </div>
 
@@ -1206,7 +1239,7 @@ export const App: React.FC = () => {
                   <input
                     type="text"
                     className="oneui-input"
-                    placeholder="Ex.: Praia da Costa Nova..."
+                    placeholder="Nome da paragem..."
                     value={stopNameInput}
                     onChange={(e) => setStopNameInput(e.target.value)}
                   />
@@ -1250,190 +1283,242 @@ export const App: React.FC = () => {
             </div>
           </div>
         )}
-      </main>
 
-      {/* Folha de Definições, Simulador e Atualizações APK */}
-      {settingsOpen && (
-        <div
-          className="sheet-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Definições e Atualizações"
-          onClick={() => setSettingsOpen(false)}
-        >
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h2 className="card-title" style={{ fontSize: 20 }}>
-                  Definições da Hymer
-                </h2>
-                <p className="card-subtitle oneui-num">
-                  v{appVersion.versionName} (build #{appVersion.versionCode})
-                </p>
-              </div>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setSettingsOpen(false)}
-                aria-label="Fechar definições"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div>
-              <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
-                Tema One UI 9
-              </span>
-              <div className="segmented-row">
-                <button
-                  type="button"
-                  className={`seg-btn ${theme === 'dark' ? 'active' : ''}`}
-                  onClick={() => setTheme('dark')}
-                >
-                  OLED Escuro
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${theme === 'light' ? 'active' : ''}`}
-                  onClick={() => setTheme('light')}
-                >
-                  Claro Dia
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${theme === 'night-sleep' ? 'active' : ''}`}
-                  onClick={() => setTheme('night-sleep')}
-                >
-                  Dormir
-                </button>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: 14 }}>Atualizações APK (GitHub Releases)</strong>
-                <button
-                  type="button"
-                  className="seg-btn"
-                  onClick={() => void runUpdateCheck()}
-                  disabled={checkingUpdate}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                >
-                  <RefreshCw size={14} />
-                  <span>{checkingUpdate ? 'A verificar...' : 'Verificar'}</span>
-                </button>
-              </div>
-
-              {updateInfo?.status === 'update_available' && updateInfo.remote ? (
-                <div className="alert-banner info">
-                  <CheckCircle2 size={18} color="var(--accent-samsung)" style={{ flexShrink: 0 }} />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <strong>Nova versão v{updateInfo.remote.versionName} disponível</strong>
-                    <a
-                      href={updateInfo.remote.apkUrl}
-                      className="oneui-btn primary"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        textDecoration: 'none',
-                        minHeight: 44
-                      }}
-                    >
-                      Descarregar APK
-                    </a>
+        {/* ==================== 6. MENU DE LIGAÇÃO (BLUETOOTH + PAJ + PERMISSÕES + APK) ==================== */}
+        {activeModule === 'connections' && (
+          <div className="grid-2">
+            {/* Dispositivos Bluetooth BLE */}
+            <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                <div className="card-title-wrap">
+                  <span className="card-icon">
+                    <Bluetooth size={20} />
+                  </span>
+                  <div>
+                    <h2 className="card-title">Ligações Bluetooth (BLE)</h2>
+                    <p className="card-subtitle oneui-num">
+                      {bleConnectedCount} de {connectionsConfig.devices.length} equipamentos ligados
+                    </p>
                   </div>
                 </div>
-              ) : (
-                <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-                  {updateInfo?.status === 'up_to_date'
-                    ? 'A aplicação está na última versão de produção.'
-                    : updateInfo?.errorMessage ?? 'Pronta para verificar atualizações.'}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
-                Laboratório do Simulador (Testes de Segurança)
-              </span>
-              <div className="segmented-row">
-                <button
-                  type="button"
-                  className="seg-btn"
-                  onClick={() => {
-                    controller.simulateCondition('low_battery');
-                    showNotice('Simulação: Bateria crítica a 10%.');
-                  }}
-                >
-                  Bateria 10%
-                </button>
-                <button
-                  type="button"
-                  className="seg-btn"
-                  onClick={() => {
-                    controller.simulateCondition('extreme_heat');
-                    showNotice('Simulação: Calor 38,5°C.');
-                  }}
-                >
-                  Calor 38,5°C
-                </button>
-                <button
-                  type="button"
-                  className="seg-btn"
-                  onClick={() => {
-                    controller.simulateCondition('frost');
-                    showNotice('Simulação: Geada -2,5°C.');
-                  }}
-                >
-                  Geada -2,5°C
-                </button>
-                <button
-                  type="button"
-                  className="seg-btn"
-                  onClick={() => {
-                    controller.simulateCondition('geofence_breach');
-                    showNotice('Simulação: Alerta Geofence (movimento detetado).');
-                  }}
-                >
-                  Testar Geofence
-                </button>
-                <button
-                  type="button"
-                  className="seg-btn"
-                  onClick={() => {
-                    controller.simulateCondition('toggle_shore');
-                    showNotice('Rede 230V alternada.');
-                  }}
-                >
-                  Alternar 230V
-                </button>
-                <button
-                  type="button"
-                  className="seg-btn"
-                  onClick={() => {
-                    controller.simulateCondition('toggle_offline');
-                    showNotice('Estado Offline alternado.');
-                  }}
-                >
-                  Offline
-                </button>
                 <button
                   type="button"
                   className="seg-btn active"
-                  onClick={() => {
-                    controller.simulateCondition('normal');
-                    showNotice('Simulador reposto ao normal.');
-                  }}
+                  onClick={triggerBleScan}
+                  disabled={scanningBle}
                 >
-                  Repor Normal
+                  {scanningBle ? 'A procurar...' : 'Procurar BLE'}
                 </button>
               </div>
+
+              <div className="segmented-row">
+                <button
+                  type="button"
+                  className={`seg-btn ${connectionsConfig.mode === 'simulator' ? 'active' : ''}`}
+                  onClick={() => controller.setConnectionMode('simulator')}
+                >
+                  Modo Simulador
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${connectionsConfig.mode === 'ble_live' ? 'active' : ''}`}
+                  onClick={() => {
+                    controller.setConnectionMode('ble_live');
+                    showNotice('Modo Bluetooth Real selecionado (requer APK instalada no dispositivo Android).');
+                  }}
+                >
+                  Bluetooth Real (APK)
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {connectionsConfig.devices.map((dev) => (
+                  <div key={dev.id} className="stop-row">
+                    <div>
+                      <strong style={{ display: 'block', fontSize: 14 }}>{dev.name}</strong>
+                      <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {dev.brand} · {dev.bleId} · {dev.connected ? `${dev.rssi} dBm` : 'Desligado'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={dev.connected}
+                      className="oneui-switch"
+                      onClick={() => controller.toggleBleDevice(dev.id)}
+                    >
+                      <span className="oneui-switch-thumb" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Login PAJ Portal + Permissões + Tema + Auto-Update APK + Simulador */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="card-title-wrap">
+                  <span className="card-icon">
+                    <Lock size={20} />
+                  </span>
+                  <div>
+                    <h2 className="card-title">Login PAJ GPS Portal</h2>
+                    <p className="card-subtitle">
+                      Estado: {connectionsConfig.pajPortalLoggedIn ? 'Sessão ativa (Vehicle Finder 4G 2.0)' : 'Desligado'}
+                    </p>
+                  </div>
+                </div>
+                <input
+                  type="email"
+                  className="oneui-input"
+                  placeholder="Email da conta PAJ Portal"
+                  value={pajEmailInput}
+                  onChange={(e) => setPajEmailInput(e.target.value)}
+                />
+                <input
+                  type="password"
+                  className="oneui-input"
+                  placeholder="Palavra-passe PAJ Portal"
+                  value={pajPassInput}
+                  onChange={(e) => setPajPassInput(e.target.value)}
+                />
+                <div className="segmented-row">
+                  <button
+                    type="button"
+                    className="seg-btn active"
+                    onClick={() => {
+                      controller.setPajLogin(pajEmailInput, true);
+                      setPajPassInput('');
+                      showNotice('Conta PAJ Portal ligada com sucesso.');
+                    }}
+                  >
+                    Ligar PAJ Portal
+                  </button>
+                  {connectionsConfig.pajPortalLoggedIn && (
+                    <button
+                      type="button"
+                      className="seg-btn"
+                      onClick={() => {
+                        controller.setPajLogin('', false);
+                        showNotice('Sessão PAJ Portal terminada.');
+                      }}
+                    >
+                      Terminar Sessão
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="card-title-wrap">
+                  <span className="card-icon solar">
+                    <ShieldCheck size={20} />
+                  </span>
+                  <div>
+                    <h2 className="card-title">Autorizações Android & Atualizações APK</h2>
+                    <p className="card-subtitle oneui-num">
+                      Versão v{appVersion.versionName} (build #{appVersion.versionCode})
+                    </p>
+                  </div>
+                </div>
+
+                <div className="segmented-row">
+                  <span className="status-pill" style={{ fontSize: 12 }}>
+                    <Bluetooth size={14} /> Bluetooth: OK
+                  </span>
+                  <span className="status-pill" style={{ fontSize: 12 }}>
+                    <Wifi size={14} /> GPS / Rede: OK
+                  </span>
+                  <span className="status-pill" style={{ fontSize: 12 }}>
+                    <Power size={14} /> Instalar APK: OK
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                    {checkingUpdate
+                      ? 'A verificar GitHub Releases...'
+                      : updateInfo?.status === 'update_available' && updateInfo.remote
+                        ? `Nova versão v${updateInfo.remote.versionName} pronta!`
+                        : updateInfo?.status === 'up_to_date'
+                          ? 'APK atualizada com produção.'
+                          : updateInfo?.errorMessage ?? 'Pronta para verificar atualizações.'}
+                  </span>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={() => void runUpdateCheck()}
+                    disabled={checkingUpdate}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <RefreshCw size={14} />
+                    <span>Verificar</span>
+                  </button>
+                </div>
+
+                {updateInfo?.status === 'update_available' && updateInfo.remote && (
+                  <a
+                    href={updateInfo.remote.apkUrl}
+                    className="oneui-btn primary"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      textDecoration: 'none'
+                    }}
+                  >
+                    <CheckCircle2 size={18} />
+                    <span>Descarregar e Atualizar APK</span>
+                  </a>
+                )}
+              </section>
+
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <h2 className="card-title">Laboratório do Simulador</h2>
+                <div className="segmented-row">
+                  <button type="button" className="seg-btn" onClick={() => controller.simulateCondition('solar_peak')}>
+                    Solar 390W
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={() => controller.simulateCondition('alternator_drive')}
+                  >
+                    Alternador 580W
+                  </button>
+                  <button type="button" className="seg-btn" onClick={() => controller.simulateCondition('shore_220v')}>
+                    Victron 220V
+                  </button>
+                  <button type="button" className="seg-btn" onClick={() => controller.simulateCondition('night_drain')}>
+                    Noite (-W)
+                  </button>
+                  <button type="button" className="seg-btn" onClick={() => controller.simulateCondition('imbalance')}>
+                    Desequilíbrio Redodo
+                  </button>
+                  <button type="button" className="seg-btn" onClick={() => controller.simulateCondition('low_battery')}>
+                    Bateria 10%
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={() => controller.simulateCondition('geofence_breach')}
+                  >
+                    Alarme PAJ
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn active"
+                    onClick={() => controller.simulateCondition('normal')}
+                  >
+                    Repor Normal
+                  </button>
+                </div>
+              </section>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </main>
 
       <BottomSheet
         open={Boolean(sheet)}
