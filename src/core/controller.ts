@@ -391,11 +391,94 @@ export class CamperController {
     return { ok: true };
   }
 
+  setGeofence(patch: { enabled?: boolean; radiusM?: 100 | 250 | 500; recenter?: boolean }): CommandResult {
+    const offlineErr = this.ensureOnline();
+    if (offlineErr) return offlineErr;
+
+    this.adapter.applyPatch((prev) => {
+      const anchorLat = patch.recenter || patch.enabled === true ? prev.location.lat : prev.location.geofence.anchorLat;
+      const anchorLng = patch.recenter || patch.enabled === true ? prev.location.lng : prev.location.geofence.anchorLng;
+      return {
+        ...prev,
+        location: {
+          ...prev.location,
+          geofence: {
+            ...prev.location.geofence,
+            enabled: patch.enabled ?? prev.location.geofence.enabled,
+            radiusM: patch.radiusM ?? prev.location.geofence.radiusM,
+            anchorLat,
+            anchorLng
+          }
+        }
+      };
+    });
+    return { ok: true };
+  }
+
+  updateLocationFromGps(coords: {
+    lat: number;
+    lng: number;
+    altitudeM?: number;
+    speedKmh?: number;
+    headingDeg?: number;
+    accuracyM?: number;
+    placeName?: string;
+  }): void {
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      location: {
+        ...prev.location,
+        lat: Number(coords.lat.toFixed(6)),
+        lng: Number(coords.lng.toFixed(6)),
+        altitudeM: Math.round(coords.altitudeM ?? prev.location.altitudeM),
+        speedKmh: Math.round(coords.speedKmh ?? 0),
+        headingDeg: Math.round(coords.headingDeg ?? prev.location.headingDeg),
+        accuracyM: Math.round(coords.accuracyM ?? 8),
+        placeName: coords.placeName ?? 'Posição GPS Atual (Dispositivo)',
+        isMoving: (coords.speedKmh ?? 0) > 3,
+        source: 'device_gps',
+        lastFixAt: Date.now()
+      }
+    }));
+  }
+
+  saveCurrentStop(name: string): CommandResult {
+    const cleanName = name.trim();
+    if (!cleanName) return { ok: false, notice: 'Indica um nome para a paragem.' };
+
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      location: {
+        ...prev.location,
+        placeName: cleanName,
+        savedStops: [
+          {
+            id: `stop-${Date.now()}`,
+            name: cleanName,
+            lat: prev.location.lat,
+            lng: prev.location.lng,
+            altitudeM: prev.location.altitudeM,
+            savedAt: Date.now()
+          },
+          ...prev.location.savedStops.slice(0, 9)
+        ]
+      }
+    }));
+    return { ok: true, notice: `Paragem "${cleanName}" guardada.` };
+  }
+
   /**
-   * Utilitário para testes no Simulador (forçar bateria baixa, 230V, calor/frio, offline).
+   * Utilitário para testes no Simulador (forçar bateria baixa, 230V, calor/frio, geofence, offline).
    */
   simulateCondition(
-    preset: 'normal' | 'low_battery' | 'extreme_heat' | 'frost' | 'toggle_shore' | 'toggle_offline'
+    preset:
+      | 'normal'
+      | 'low_battery'
+      | 'extreme_heat'
+      | 'frost'
+      | 'toggle_shore'
+      | 'toggle_offline'
+      | 'geofence_breach'
   ): void {
     this.adapter.applyPatch((prev) => {
       switch (preset) {
@@ -445,6 +528,22 @@ export class CamperController {
               lastUpdatedAt: prev.connection.status === 'offline' ? Date.now() : Date.now() - 20_000
             }
           };
+        case 'geofence_breach':
+          return {
+            ...prev,
+            location: {
+              ...prev.location,
+              lat: Number((prev.location.geofence.anchorLat + 0.005).toFixed(6)),
+              lng: Number((prev.location.geofence.anchorLng + 0.004).toFixed(6)),
+              speedKmh: 34,
+              isMoving: true,
+              lastFixAt: Date.now(),
+              geofence: {
+                ...prev.location.geofence,
+                enabled: true
+              }
+            }
+          };
         case 'normal':
           return {
             ...prev,
@@ -454,6 +553,14 @@ export class CamperController {
               ...prev.electrical,
               solar: { ...prev.electrical.solar, powerW: 240 },
               battery: { ...prev.electrical.battery, socPercent: 85, temperatureC: 20 }
+            },
+            location: {
+              ...prev.location,
+              lat: prev.location.geofence.anchorLat,
+              lng: prev.location.geofence.anchorLng,
+              speedKmh: 0,
+              isMoving: false,
+              lastFixAt: Date.now()
             }
           };
       }

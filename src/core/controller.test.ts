@@ -68,4 +68,23 @@ describe('CamperController — Regras de Segurança (Fail-Safe)', () => {
     expect(state.alerts.some((a) => a.code === 'FROST_RISK')).toBe(true);
     expect(state.alerts.some((a) => a.code === 'COLD_BATTERY_CHARGE')).toBe(true);
   });
+
+  it('deteta saída do perímetro Geofence e gera alerta crítico de movimento', () => {
+    const controller = new CamperController(new MockAdapter());
+    controller.simulateCondition('geofence_breach');
+
+    const state = controller.getState();
+    expect(state.location.geofence.breached).toBe(true);
+    expect(state.location.geofence.distanceFromAnchorM).toBeGreaterThan(250);
+    expect(state.alerts.some((a) => a.code === 'GEOFENCE_BREACH')).toBe(true);
+  });
+
+  it('guarda novas paragens no histórico de localização', () => {
+    const controller = new CamperController(new MockAdapter());
+    const before = controller.getState().location.savedStops.length;
+    const res = controller.saveCurrentStop('Praia da Costa Nova');
+    expect(res.ok).toBe(true);
+    expect(controller.getState().location.savedStops.length).toBe(before + 1);
+    expect(controller.getState().location.savedStops[0].name).toBe('Praia da Costa Nova');
+  });
 });

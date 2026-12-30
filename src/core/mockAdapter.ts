@@ -13,6 +13,20 @@ function formatNowLabel(): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+function toRad(deg: number): number {
+  return (deg * Math.PI) / 180;
+}
+
+export function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
 export function createInitialCamperState(now = Date.now()): CamperState {
   const baseHistory: TelemetryPoint[] = [
     { timeLabel: '09:00', socPercent: 72, solarW: 110, cabinTempC: 19.8 },
@@ -21,6 +35,9 @@ export function createInitialCamperState(now = Date.now()): CamperState {
     { timeLabel: '13:30', socPercent: 84, solarW: 285, cabinTempC: 22.8 },
     { timeLabel: '15:00', socPercent: 82, solarW: 230, cabinTempC: 22.4 }
   ];
+
+  const initialLat = 39.6029;
+  const initialLng = -9.0709;
 
   return {
     connection: {
@@ -114,6 +131,44 @@ export function createInitialCamperState(now = Date.now()): CamperState {
         powerW: 0
       },
       frostProtectionActive: false
+    },
+    location: {
+      lat: initialLat,
+      lng: initialLng,
+      altitudeM: 42,
+      speedKmh: 0,
+      headingDeg: 245,
+      accuracyM: 6,
+      placeName: 'Nazaré · Miradouro Atlântico, Portugal',
+      isMoving: false,
+      source: 'simulator',
+      lastFixAt: now,
+      geofence: {
+        enabled: true,
+        radiusM: 250,
+        anchorLat: initialLat,
+        anchorLng: initialLng,
+        distanceFromAnchorM: 0,
+        breached: false
+      },
+      savedStops: [
+        {
+          id: 'stop-1',
+          name: 'Nazaré · Miradouro Atlântico',
+          lat: initialLat,
+          lng: initialLng,
+          altitudeM: 42,
+          savedAt: now - 3600_000 * 4
+        },
+        {
+          id: 'stop-2',
+          name: 'Serra da Estrela · Lagoa Comprida',
+          lat: 40.3636,
+          lng: -7.6431,
+          altitudeM: 1600,
+          savedAt: now - 86400_000 * 3
+        }
+      ]
     },
     alerts: [],
     history: baseHistory
@@ -281,6 +336,27 @@ export function computeDerivedTelemetry(state: CamperState, now = Date.now()): C
     });
   }
 
+  // Cálculo Geofence (distância real Haversine em metros)
+  const distanceFromAnchorM = distanceMeters(
+    state.location.lat,
+    state.location.lng,
+    state.location.geofence.anchorLat,
+    state.location.geofence.anchorLng
+  );
+  const geofenceBreached =
+    state.location.geofence.enabled && distanceFromAnchorM > state.location.geofence.radiusM;
+
+  if (geofenceBreached) {
+    alerts.push({
+      id: 'geofence-breach',
+      severity: 'critical',
+      code: 'GEOFENCE_BREACH',
+      title: 'Alerta de Movimento (Geofence)',
+      message: `A autocaravana deslocou-se ${distanceFromAnchorM}m do ponto de estacionamento (limite ${state.location.geofence.radiusM}m).`,
+      timestamp: now
+    });
+  }
+
   return {
     ...state,
     electrical: {
@@ -318,6 +394,14 @@ export function computeDerivedTelemetry(state: CamperState, now = Date.now()): C
       heater: { ...heating.heater, powerW: heaterW },
       boiler: { ...heating.boiler, powerW: boilerW },
       frostProtectionActive
+    },
+    location: {
+      ...state.location,
+      geofence: {
+        ...state.location.geofence,
+        distanceFromAnchorM,
+        breached: geofenceBreached
+      }
     },
     alerts
   };

@@ -63,13 +63,16 @@ Aplicar cores de destaque de forma contida e semântica (nunca encher o ecrã de
 - **Confirmação em ações de alto impacto**: Desligar o inversor 230V, ativar Boost de aquecimento com bateria baixa ou desligar o frigorífico deve usar um *Bottom Sheet* One UI 9 (nunca `window.confirm` nativo do browser).
 - **Feedback de estado pendente**: Quando um comando é enviado ao hardware, mostrar estado otimista suave + indicador de sincronização até confirmação do dispositivo.
 
-## 5. Estrutura de Navegação Recomendada
+## 5. Estrutura de Navegação (5 Blocos Oficiais)
 
-Barra inferior flutuante em estilo pílula translúcida (mobile) ou rail lateral compacto (tablet paisagem) com **4 separadores fixos** (máximo 5, rótulos curtos):
-1. **Início** — *Now Brief*, resumo bateria/solar, temperaturas interior/exterior e cenários rápidos.
-2. **Energia** — Bateria de célula, solar MPPT, alternador, rede 230V, inversor e disjuntores/relés 12V.
-3. **Clima** — Controlo unificado de **Frio** (AC, frigorífico, ventoinha de teto) e **Aquecimento** (calefação, água quente/boiler, anti-gelo).
-4. **Sistema** — Ligação ao hardware (MQTT/BLE/Simulador), alertas, modo ecrã de parede e **Atualizações da App (APK)**.
+Barra inferior flutuante em estilo pílula translúcida (mobile) ou rail lateral compacto (tablet paisagem) com os **5 módulos fixos**:
+1. **Painel Principal** — *Now Brief*, resumo bateria/solar, temperaturas interior/exterior, localização atual resumida e cenários rápidos.
+2. **Sistema Elétrico** — Bateria de célula, solar MPPT, alternador, rede 230V, inversor e disjuntores/relés 12V.
+3. **Sistema de Frio** — Ar condicionado (modos, setpoint, ventoinha), frigorífico 12V/congelador e ventoinha de teto.
+4. **Sistema de Aquecimento** — Aquecimento estacionário (Diesel/Gás/Elétrico/Mix), boiler/água quente e proteção anti-gelo.
+5. **Sistema de Localização** — Posição GPS atual, mapa, altitude, velocidade, geofence/alerta de movimento, estado estacionado/viagem e histórico de paragens.
+
+*Definições da app (tema, ligação ao hardware, simulador e atualizações automáticas da APK) ficam acessíveis num botão discreto no cabeçalho superior.*
 
 ## 6. Lista de Verificação Visual (Antes de dar uma vista por concluída)
 

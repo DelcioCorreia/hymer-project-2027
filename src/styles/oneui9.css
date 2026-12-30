@@ -506,14 +506,14 @@ body,
   border-color: rgba(3, 129, 254, 0.35);
 }
 
-/* Barra de Navegação Flutuante Liquid Glass (Mobile) */
+/* Barra de Navegação Flutuante Liquid Glass (Mobile — 5 Blocos) */
 .floating-nav {
   position: fixed;
   left: 50%;
   bottom: calc(14px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  width: min(calc(100% - 28px), 440px);
-  height: 68px;
+  width: min(calc(100% - 20px), 520px);
+  height: 70px;
   padding: 6px;
   border-radius: var(--radius-pill);
   background: var(--glass-bg);
@@ -521,7 +521,7 @@ body,
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   z-index: 40;
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
@@ -537,15 +537,69 @@ body,
   align-items: center;
   justify-content: center;
   gap: 3px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
   transition: all var(--dur-fast) var(--ease-oneui);
+  padding: 0 2px;
 }
 
 .nav-item.active {
   background: var(--accent-samsung);
   color: #ffffff;
+}
+
+.nav-item.active.cold {
+  background: var(--semantic-cold-strong);
+}
+
+.nav-item.active.heat {
+  background: var(--semantic-heat);
+}
+
+.nav-item.active.solar {
+  background: #15803d;
+}
+
+/* Mapa e Localização */
+.map-frame-wrap {
+  width: 100%;
+  height: 260px;
+  border-radius: var(--radius-subcard);
+  overflow: hidden;
+  border: 1px solid var(--divider);
+  background: var(--bg-surface-elevated);
+  position: relative;
+}
+
+.map-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.stop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-subcard);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--divider);
+}
+
+.oneui-input {
+  flex: 1;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14px;
 }
 
 /* Bottom Sheet One UI 9 */
@@ -563,7 +617,9 @@ body,
 
 .sheet-panel {
   width: 100%;
-  max-width: 480px;
+  max-width: 520px;
+  max-height: 85dvh;
+  overflow-y: auto;
   background: var(--bg-surface);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-sheet);
@@ -635,12 +691,12 @@ body,
     left: auto;
     bottom: auto;
     transform: none;
-    width: 96px;
+    width: 102px;
     height: calc(100dvh - 32px);
     margin: 16px 0 16px 16px;
     border-radius: 30px;
     grid-template-columns: 1fr;
-    grid-template-rows: repeat(4, 72px);
+    grid-template-rows: repeat(5, 70px);
     align-content: center;
     gap: 10px;
     flex-shrink: 0;

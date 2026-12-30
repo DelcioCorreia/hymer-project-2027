@@ -8,6 +8,12 @@ Estas instruções aplicam-se a todo o repositório e definem os padrões obriga
 
 ## Arquitetura e Stack
 - **Plataforma alvo**: APK Android otimizada para **tablet fixo na autocaravana** (paisagem) e **telemóvel Samsung Galaxy** (retrato).
+- **5 Blocos Oficiais da App**:
+  1. **Painel Principal**
+  2. **Sistema Elétrico**
+  3. **Sistema de Frio**
+  4. **Sistema de Aquecimento**
+  5. **Sistema de Localização**
 - **Stack recomendada**: Web moderna (Vite + TypeScript) empacotada em Android nativo via **Capacitor**, com modo **Simulador** completo ativável sem hardware físico.
 - **Desacoplamento obrigatório**: A UI nunca comunica diretamente com protocolos de hardware. Toda a leitura e comando passa por uma camada `HardwareAdapter` (ex.: `MockAdapter`, `MqttAdapter`, `BleAdapter`, `VictronAdapter`).
 

@@ -90,6 +90,37 @@ export interface HeatingState {
   frostProtectionActive: boolean;
 }
 
+export interface SavedStop {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  altitudeM: number;
+  savedAt: number;
+}
+
+export interface LocationState {
+  lat: number;
+  lng: number;
+  altitudeM: number;
+  speedKmh: number;
+  headingDeg: number;
+  accuracyM: number;
+  placeName: string;
+  isMoving: boolean;
+  source: 'simulator' | 'device_gps' | 'tracker';
+  lastFixAt: number;
+  geofence: {
+    enabled: boolean;
+    radiusM: 100 | 250 | 500;
+    anchorLat: number;
+    anchorLng: number;
+    distanceFromAnchorM: number;
+    breached: boolean;
+  };
+  savedStops: SavedStop[];
+}
+
 export interface TelemetryAlert {
   id: string;
   severity: 'info' | 'warning' | 'critical';
@@ -100,7 +131,8 @@ export interface TelemetryAlert {
     | 'FROST_RISK'
     | 'INVERTER_OVERLOAD'
     | 'HARDWARE_OFFLINE'
-    | 'THERMAL_INTERLOCK';
+    | 'THERMAL_INTERLOCK'
+    | 'GEOFENCE_BREACH';
   title: string;
   message: string;
   timestamp: number;
@@ -128,6 +160,7 @@ export interface CamperState {
   electrical: ElectricalState;
   cooling: CoolingState;
   heating: HeatingState;
+  location: LocationState;
   alerts: TelemetryAlert[];
   history: TelemetryPoint[];
 }

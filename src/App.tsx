@@ -2,24 +2,33 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BatteryCharging,
+  BookmarkPlus,
   Car,
   CheckCircle2,
+  Compass,
+  Copy,
   Droplets,
+  ExternalLink,
   Fan,
   Flame,
   Home,
   Lightbulb,
+  LocateFixed,
+  MapPin,
   Moon,
+  Mountain,
   PawPrint,
   Plug,
   Power,
   RefreshCw,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Snowflake,
   Sun,
   Thermometer,
   Wind,
+  X,
   Zap
 } from 'lucide-react';
 import { BottomSheet } from './components/BottomSheet';
@@ -29,7 +38,7 @@ import { MockAdapter } from './core/mockAdapter';
 import type { CamperScenarioId, CamperState, CommandResult, ThemeMode } from './core/types';
 import { checkForApkUpdate, getAppVersionInfo, type UpdateCheckResult } from './core/updater';
 
-type TabId = 'home' | 'energy' | 'climate' | 'system';
+type ModuleId = 'home' | 'electrical' | 'cooling' | 'heating' | 'location';
 
 interface PendingSheet {
   title: string;
@@ -49,13 +58,22 @@ function formatMinutes(min: number): string {
   return `${min} min`;
 }
 
+function buildOsmEmbedUrl(lat: number, lng: number): string {
+  const delta = 0.015;
+  const bbox = `${(lng - delta).toFixed(5)},${(lat - delta).toFixed(5)},${(lng + delta).toFixed(5)},${(lat + delta).toFixed(5)}`;
+  return `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${lat.toFixed(5)},${lng.toFixed(5)}`;
+}
+
 export const App: React.FC = () => {
   const controller = useMemo(() => new CamperController(new MockAdapter()), []);
   const [state, setState] = useState<CamperState>(() => controller.getState());
-  const [tab, setTab] = useState<TabId>('home');
+  const [activeModule, setActiveModule] = useState<ModuleId>('home');
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [toast, setToast] = useState<string | null>(null);
   const [sheet, setSheet] = useState<PendingSheet | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [stopNameInput, setStopNameInput] = useState('');
+  const [locatingGps, setLocatingGps] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
@@ -147,7 +165,44 @@ export const App: React.FC = () => {
     }
   };
 
-  const { electrical, cooling, heating, environment, connection, alerts } = state;
+  const syncDeviceGps = () => {
+    if (!('geolocation' in navigator)) {
+      showNotice('GPS do dispositivo indisponível neste ambiente.');
+      return;
+    }
+    setLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingGps(false);
+        controller.updateLocationFromGps({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          altitudeM: pos.coords.altitude ?? undefined,
+          speedKmh: pos.coords.speed ? pos.coords.speed * 3.6 : 0,
+          headingDeg: pos.coords.heading ?? undefined,
+          accuracyM: pos.coords.accuracy
+        });
+        showNotice('Posição GPS atualizada a partir do dispositivo.');
+      },
+      () => {
+        setLocatingGps(false);
+        showNotice('Não foi possível obter permissão/sinal GPS agora.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  const copyCoordinates = async () => {
+    const coords = `${state.location.lat.toFixed(5)}, ${state.location.lng.toFixed(5)}`;
+    try {
+      await navigator.clipboard.writeText(coords);
+      showNotice(`Coordenadas copiadas: ${coords}`);
+    } catch {
+      showNotice(`Coordenadas: ${coords}`);
+    }
+  };
+
+  const { electrical, cooling, heating, location, environment, connection, alerts } = state;
   const soc = Math.round(electrical.battery.socPercent);
   const ringCircumference = 2 * Math.PI * 52;
   const ringOffset = ringCircumference * (1 - soc / 100);
@@ -162,38 +217,47 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <nav className="floating-nav" aria-label="Navegação principal">
+      {/* Navegação dos 5 Blocos Oficiais */}
+      <nav className="floating-nav" aria-label="Navegação dos 5 módulos">
         <button
           type="button"
-          className={`nav-item ${tab === 'home' ? 'active' : ''}`}
-          onClick={() => setTab('home')}
+          className={`nav-item ${activeModule === 'home' ? 'active' : ''}`}
+          onClick={() => setActiveModule('home')}
         >
-          <Home size={20} />
-          <span>Início</span>
+          <Home size={19} />
+          <span>Painel</span>
         </button>
         <button
           type="button"
-          className={`nav-item ${tab === 'energy' ? 'active' : ''}`}
-          onClick={() => setTab('energy')}
+          className={`nav-item ${activeModule === 'electrical' ? 'active solar' : ''}`}
+          onClick={() => setActiveModule('electrical')}
         >
-          <Zap size={20} />
-          <span>Energia</span>
+          <Zap size={19} />
+          <span>Elétrico</span>
         </button>
         <button
           type="button"
-          className={`nav-item ${tab === 'climate' ? 'active' : ''}`}
-          onClick={() => setTab('climate')}
+          className={`nav-item ${activeModule === 'cooling' ? 'active cold' : ''}`}
+          onClick={() => setActiveModule('cooling')}
         >
-          <Thermometer size={20} />
-          <span>Clima</span>
+          <Snowflake size={19} />
+          <span>Frio</span>
         </button>
         <button
           type="button"
-          className={`nav-item ${tab === 'system' ? 'active' : ''}`}
-          onClick={() => setTab('system')}
+          className={`nav-item ${activeModule === 'heating' ? 'active heat' : ''}`}
+          onClick={() => setActiveModule('heating')}
         >
-          <Settings size={20} />
-          <span>Sistema</span>
+          <Flame size={19} />
+          <span>Calor</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${activeModule === 'location' ? 'active' : ''}`}
+          onClick={() => setActiveModule('location')}
+        >
+          <MapPin size={19} />
+          <span>Local</span>
         </button>
       </nav>
 
@@ -202,10 +266,11 @@ export const App: React.FC = () => {
           <div className="viewing-title-group">
             <span className="viewing-eyebrow">Hymer Project 2027 · One UI 9</span>
             <h1 className="viewing-title">
-              {tab === 'home' && 'Painel da Autocaravana'}
-              {tab === 'energy' && 'Sistema Elétrico'}
-              {tab === 'climate' && 'Frio e Aquecimento'}
-              {tab === 'system' && 'Sistema e Atualizações'}
+              {activeModule === 'home' && 'Painel Principal'}
+              {activeModule === 'electrical' && 'Sistema Elétrico'}
+              {activeModule === 'cooling' && 'Sistema de Frio'}
+              {activeModule === 'heating' && 'Sistema de Aquecimento'}
+              {activeModule === 'location' && 'Sistema de Localização'}
             </h1>
           </div>
 
@@ -229,6 +294,15 @@ export const App: React.FC = () => {
             >
               {theme === 'light' ? <Sun size={19} /> : <Moon size={19} />}
             </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setSettingsOpen(true)}
+              title="Definições, Simulador e Atualizações APK"
+              aria-label="Abrir definições e atualizações"
+            >
+              <Settings size={19} />
+            </button>
           </div>
         </header>
 
@@ -251,46 +325,50 @@ export const App: React.FC = () => {
           </section>
         )}
 
-        {/* ==================== TAB: INÍCIO ==================== */}
-        {tab === 'home' && (
+        {/* ==================== 1. PAINEL PRINCIPAL ==================== */}
+        {activeModule === 'home' && (
           <>
             <section className="now-brief" aria-label="Resumo Now Brief">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-samsung)' }}>
-                  NOW BRIEF · RESUMO EM TEMPO REAL
+                  NOW BRIEF · ESTADO DA HYMER
                 </span>
                 <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                   Ext. {environment.outsideTempC.toFixed(1)}°C · Hum. {environment.cabinHumidityPercent}%
                 </span>
               </div>
               <p style={{ margin: 0, fontSize: 15, lineHeight: 1.45 }}>
-                Bateria de célula a <strong className="oneui-num">{soc}%</strong> (
-                {formatMinutes(electrical.battery.estimatedMinutesLeft)}), solar a produzir{' '}
-                <strong className="oneui-num">{electrical.solar.powerW}W</strong> e cabine a{' '}
-                <strong className="oneui-num">{environment.cabinTempC.toFixed(1)}°C</strong>.
+                Bateria a <strong className="oneui-num">{soc}%</strong> (
+                {formatMinutes(electrical.battery.estimatedMinutesLeft)}), solar{' '}
+                <strong className="oneui-num">{electrical.solar.powerW}W</strong>, cabine a{' '}
+                <strong className="oneui-num">{environment.cabinTempC.toFixed(1)}°C</strong> ·{' '}
+                <strong>{location.placeName}</strong>.
               </p>
               <div className="now-brief-metrics">
-                <div className="metric-chip">
+                <div className="metric-chip" onClick={() => setActiveModule('electrical')} style={{ cursor: 'pointer' }}>
                   <span className="metric-chip-label">Bateria Célula</span>
                   <span className="metric-chip-val oneui-num" style={{ color: ringColor }}>
                     {soc}%
                   </span>
                 </div>
-                <div className="metric-chip">
+                <div className="metric-chip" onClick={() => setActiveModule('cooling')} style={{ cursor: 'pointer' }}>
                   <span className="metric-chip-label">Cabine</span>
                   <span className="metric-chip-val oneui-num">{environment.cabinTempC.toFixed(1)}°C</span>
                 </div>
-                <div className="metric-chip">
-                  <span className="metric-chip-label">Balanço</span>
+                <div className="metric-chip" onClick={() => setActiveModule('location')} style={{ cursor: 'pointer' }}>
+                  <span className="metric-chip-label">Geofence</span>
                   <span
-                    className="metric-chip-val oneui-num"
+                    className="metric-chip-val"
                     style={{
-                      color:
-                        electrical.battery.powerW >= 0 ? 'var(--semantic-solar)' : 'var(--semantic-heat)'
+                      fontSize: 16,
+                      color: location.geofence.breached
+                        ? 'var(--semantic-danger)'
+                        : location.geofence.enabled
+                          ? 'var(--semantic-solar)'
+                          : 'var(--text-secondary)'
                     }}
                   >
-                    {electrical.battery.powerW >= 0 ? '+' : ''}
-                    {electrical.battery.powerW}W
+                    {location.geofence.breached ? 'ALERTA' : location.geofence.enabled ? 'Seguro' : 'OFF'}
                   </span>
                 </div>
               </div>
@@ -301,7 +379,7 @@ export const App: React.FC = () => {
               <div className="oneui-card-header">
                 <div>
                   <h2 className="card-title">Cenários da Autocaravana</h2>
-                  <p className="card-subtitle">Perfis inteligentes de energia e climatização</p>
+                  <p className="card-subtitle">Perfis inteligentes de energia, frio e aquecimento</p>
                 </div>
               </div>
               <div className="grid-tiles">
@@ -363,7 +441,7 @@ export const App: React.FC = () => {
               </div>
             </section>
 
-            {/* Atalhos diretos Frio & Calor */}
+            {/* Atalhos diretos para os outros 4 blocos */}
             <div className="grid-2">
               <section className="oneui-card">
                 <div className="oneui-card-header">
@@ -372,37 +450,19 @@ export const App: React.FC = () => {
                       <Snowflake size={20} />
                     </span>
                     <div>
-                      <h2 className="card-title">Ar Condicionado</h2>
+                      <h2 className="card-title">Sistema de Frio</h2>
                       <p className="card-subtitle oneui-num">
-                        {cooling.ac.power
-                          ? `Ligado · Alvo ${cooling.ac.targetTempC}°C (${cooling.ac.powerW}W)`
-                          : 'Desligado'}
+                        AC: {cooling.ac.power ? `${cooling.ac.targetTempC}°C` : 'OFF'} · Frig:{' '}
+                        {cooling.fridge.fridgeTempC.toFixed(1)}°C
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={cooling.ac.power}
-                    aria-label="Ligar ou desligar Ar Condicionado"
-                    className="oneui-switch cold"
-                    onClick={() => {
-                      const nextPower = !cooling.ac.power;
-                      const res = controller.setAc({ power: nextPower });
-                      handleResult(res, () => {
-                        const forced = controller.setAc(
-                          { power: nextPower },
-                          { allowBatteryOverride: true, autoEnableInverter: true }
-                        );
-                        handleResult(forced);
-                      });
-                    }}
-                  >
-                    <span className="oneui-switch-thumb" />
+                  <button type="button" className="seg-btn cold" onClick={() => setActiveModule('cooling')}>
+                    Abrir
                   </button>
                 </div>
                 <PillSlider
-                  label="Temperatura AC"
+                  label="Alvo Ar Condicionado"
                   value={cooling.ac.targetTempC}
                   min={16}
                   max={30}
@@ -421,33 +481,19 @@ export const App: React.FC = () => {
                       <Flame size={20} />
                     </span>
                     <div>
-                      <h2 className="card-title">Aquecimento</h2>
+                      <h2 className="card-title">Sistema de Aquecimento</h2>
                       <p className="card-subtitle oneui-num">
-                        {heating.heater.power
-                          ? `Ativo (${heating.heater.source.toUpperCase()}) · Alvo ${heating.heater.targetTempC}°C`
-                          : 'Desligado'}
+                        Calefação: {heating.heater.power ? `${heating.heater.targetTempC}°C` : 'OFF'} · Água:{' '}
+                        {heating.boiler.waterTempC.toFixed(0)}°C
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={heating.heater.power}
-                    aria-label="Ligar ou desligar Aquecimento"
-                    className="oneui-switch heat"
-                    onClick={() => {
-                      const nextPower = !heating.heater.power;
-                      const res = controller.setHeater({ power: nextPower });
-                      handleResult(res, () => {
-                        handleResult(controller.setHeater({ power: nextPower }, { allowBatteryOverride: true }));
-                      });
-                    }}
-                  >
-                    <span className="oneui-switch-thumb" />
+                  <button type="button" className="seg-btn heat" onClick={() => setActiveModule('heating')}>
+                    Abrir
                   </button>
                 </div>
                 <PillSlider
-                  label="Temperatura Cabine"
+                  label="Alvo Aquecimento"
                   value={heating.heater.targetTempC}
                   min={10}
                   max={28}
@@ -462,20 +508,13 @@ export const App: React.FC = () => {
           </>
         )}
 
-        {/* ==================== TAB: ENERGIA ==================== */}
-        {tab === 'energy' && (
+        {/* ==================== 2. SISTEMA ELÉTRICO ==================== */}
+        {activeModule === 'electrical' && (
           <>
             <div className="grid-2">
               <section className="oneui-card" style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
                 <svg width="132" height="132" viewBox="0 0 132 132" aria-label={`Bateria a ${soc}%`}>
-                  <circle
-                    cx="66"
-                    cy="66"
-                    r="52"
-                    fill="none"
-                    stroke="var(--slider-track)"
-                    strokeWidth="12"
-                  />
+                  <circle cx="66" cy="66" r="52" fill="none" stroke="var(--slider-track)" strokeWidth="12" />
                   <circle
                     cx="66"
                     cy="66"
@@ -655,10 +694,9 @@ export const App: React.FC = () => {
           </>
         )}
 
-        {/* ==================== TAB: CLIMA (FRIO + AQUECIMENTO) ==================== */}
-        {tab === 'climate' && (
+        {/* ==================== 3. SISTEMA DE FRIO ==================== */}
+        {activeModule === 'cooling' && (
           <div className="grid-2">
-            {/* Ar Condicionado */}
             <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                 <div className="card-title-wrap">
@@ -668,7 +706,8 @@ export const App: React.FC = () => {
                   <div>
                     <h2 className="card-title">Ar Condicionado</h2>
                     <p className="card-subtitle oneui-num">
-                      {cooling.ac.power ? `${cooling.ac.powerW}W · Modo ${cooling.ac.mode}` : 'Desligado'}
+                      Cabine {environment.cabinTempC.toFixed(1)}°C ·{' '}
+                      {cooling.ac.power ? `${cooling.ac.powerW}W` : 'Desligado'}
                     </p>
                   </div>
                 </div>
@@ -695,7 +734,7 @@ export const App: React.FC = () => {
               </div>
 
               <PillSlider
-                label="Setpoint Frio"
+                label="Temperatura Alvo"
                 value={cooling.ac.targetTempC}
                 min={16}
                 max={30}
@@ -706,21 +745,167 @@ export const App: React.FC = () => {
                 onChange={(val) => handleResult(controller.setAc({ targetTempC: val }))}
               />
 
-              <div className="segmented-row">
-                {(['cool', 'dry', 'fan', 'auto'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`seg-btn cold ${cooling.ac.mode === m ? 'active' : ''}`}
-                    onClick={() => handleResult(controller.setAc({ mode: m }))}
-                  >
-                    {m === 'cool' ? 'Frio' : m === 'dry' ? 'Desumid.' : m === 'fan' ? 'Ventilar' : 'Auto'}
-                  </button>
-                ))}
+              <div>
+                <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
+                  Modo de Operação
+                </span>
+                <div className="segmented-row">
+                  {(['cool', 'dry', 'fan', 'auto'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`seg-btn cold ${cooling.ac.mode === m ? 'active' : ''}`}
+                      onClick={() => handleResult(controller.setAc({ mode: m }))}
+                    >
+                      {m === 'cool' ? 'Frio' : m === 'dry' ? 'Desumid.' : m === 'fan' ? 'Ventilar' : 'Auto'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
+                  Velocidade da Ventoinha
+                </span>
+                <div className="segmented-row">
+                  {(['silent', 'low', 'mid', 'high', 'auto'] as const).map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      className={`seg-btn cold ${cooling.ac.fanSpeed === spd ? 'active' : ''}`}
+                      onClick={() => handleResult(controller.setAc({ fanSpeed: spd }))}
+                    >
+                      {spd === 'silent'
+                        ? 'Silêncio'
+                        : spd === 'low'
+                          ? 'Baixa'
+                          : spd === 'mid'
+                            ? 'Média'
+                            : spd === 'high'
+                              ? 'Alta'
+                              : 'Auto'}
+                    </button>
+                  ))}
+                </div>
               </div>
             </section>
 
-            {/* Aquecimento Estacionário */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                  <div className="card-title-wrap">
+                    <span className="card-icon cold">
+                      <Thermometer size={20} />
+                    </span>
+                    <div>
+                      <h2 className="card-title">Frigorífico 12V & Congelador</h2>
+                      <p className="card-subtitle oneui-num">
+                        Frig. {cooling.fridge.fridgeTempC.toFixed(1)}°C · Cong.{' '}
+                        {cooling.fridge.freezerTempC.toFixed(1)}°C ({cooling.fridge.powerW}W)
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={cooling.fridge.power}
+                    className="oneui-switch cold"
+                    onClick={() => {
+                      if (cooling.fridge.power) {
+                        setSheet({
+                          title: 'Desligar Frigorífico 12V?',
+                          description: 'Os alimentos podem estragar-se se o frigorífico ficar desligado.',
+                          confirmLabel: 'Desligar',
+                          danger: true,
+                          onConfirm: () => {
+                            setSheet(null);
+                            handleResult(controller.setFridge({ power: false }));
+                          }
+                        });
+                        return;
+                      }
+                      handleResult(controller.setFridge({ power: true }));
+                    }}
+                  >
+                    <span className="oneui-switch-thumb" />
+                  </button>
+                </div>
+                <div className="segmented-row">
+                  {(['normal', 'eco', 'night', 'boost'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`seg-btn cold ${cooling.fridge.mode === m ? 'active' : ''}`}
+                      onClick={() => handleResult(controller.setFridge({ mode: m, power: true }))}
+                    >
+                      {m === 'normal' ? 'Normal' : m === 'eco' ? 'Eco' : m === 'night' ? 'Noite' : 'Boost'}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                  <div className="card-title-wrap">
+                    <span className="card-icon cold">
+                      <Fan size={20} />
+                    </span>
+                    <div>
+                      <h2 className="card-title">Ventoinha de Teto (MaxxFan)</h2>
+                      <p className="card-subtitle oneui-num">
+                        {cooling.roofFan.power
+                          ? `${cooling.roofFan.direction === 'out' ? 'Extração' : 'Insuflação'} · ${cooling.roofFan.speedPercent}% (${cooling.roofFan.powerW ?? 0}W)`
+                          : 'Desligada'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={cooling.roofFan.power}
+                    className="oneui-switch cold"
+                    onClick={() => handleResult(controller.setRoofFan({ power: !cooling.roofFan.power }))}
+                  >
+                    <span className="oneui-switch-thumb" />
+                  </button>
+                </div>
+
+                <PillSlider
+                  label="Velocidade Ventoinha"
+                  value={cooling.roofFan.speedPercent}
+                  min={10}
+                  max={100}
+                  step={10}
+                  unit="%"
+                  accentColor="linear-gradient(90deg, #0381fe, #38bdf8)"
+                  icon={<Wind size={18} />}
+                  onChange={(val) => handleResult(controller.setRoofFan({ speedPercent: val, power: true }))}
+                />
+
+                <div className="segmented-row">
+                  <button
+                    type="button"
+                    className={`seg-btn cold ${cooling.roofFan.direction === 'out' ? 'active' : ''}`}
+                    onClick={() => handleResult(controller.setRoofFan({ direction: 'out' }))}
+                  >
+                    Extrair Ar
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn cold ${cooling.roofFan.direction === 'in' ? 'active' : ''}`}
+                    onClick={() => handleResult(controller.setRoofFan({ direction: 'in' }))}
+                  >
+                    Insuflar Ar
+                  </button>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 4. SISTEMA DE AQUECIMENTO ==================== */}
+        {activeModule === 'heating' && (
+          <div className="grid-2">
             <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                 <div className="card-title-wrap">
@@ -730,8 +915,9 @@ export const App: React.FC = () => {
                   <div>
                     <h2 className="card-title">Aquecimento Estacionário</h2>
                     <p className="card-subtitle oneui-num">
+                      Cabine {environment.cabinTempC.toFixed(1)}°C ·{' '}
                       {heating.heater.power
-                        ? `${heating.heater.source.toUpperCase()} · ${heating.heater.powerW}W elétricos`
+                        ? `${heating.heater.source.toUpperCase()} (${heating.heater.powerW}W elétricos)`
                         : 'Desligado'}
                     </p>
                   </div>
@@ -754,7 +940,7 @@ export const App: React.FC = () => {
               </div>
 
               <PillSlider
-                label="Setpoint Calor"
+                label="Temperatura Cabine"
                 value={heating.heater.targetTempC}
                 min={10}
                 max={28}
@@ -765,180 +951,340 @@ export const App: React.FC = () => {
                 onChange={(val) => handleResult(controller.setHeater({ targetTempC: val }))}
               />
 
-              <div className="segmented-row">
-                {(['diesel', 'gas', 'electric', 'mix'] as const).map((src) => (
-                  <button
-                    key={src}
-                    type="button"
-                    className={`seg-btn heat ${heating.heater.source === src ? 'active' : ''}`}
-                    onClick={() => {
-                      const res = controller.setHeater({ source: src });
-                      handleResult(res, () => {
-                        handleResult(controller.setHeater({ source: src }, { allowBatteryOverride: true }));
-                      });
-                    }}
-                  >
-                    {src === 'diesel' ? 'Diesel' : src === 'gas' ? 'Gás' : src === 'electric' ? 'Elétrico' : 'Mix'}
-                  </button>
-                ))}
+              <div>
+                <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
+                  Fonte de Energia
+                </span>
+                <div className="segmented-row">
+                  {(['diesel', 'gas', 'electric', 'mix'] as const).map((src) => (
+                    <button
+                      key={src}
+                      type="button"
+                      className={`seg-btn heat ${heating.heater.source === src ? 'active' : ''}`}
+                      onClick={() => {
+                        const res = controller.setHeater({ source: src });
+                        handleResult(res, () => {
+                          handleResult(controller.setHeater({ source: src }, { allowBatteryOverride: true }));
+                        });
+                      }}
+                    >
+                      {src === 'diesel' ? 'Diesel' : src === 'gas' ? 'Gás' : src === 'electric' ? 'Elétrico' : 'Mix'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
+                  Modo de Aquecimento
+                </span>
+                <div className="segmented-row">
+                  {(['comfort', 'eco', 'night', 'boost'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`seg-btn heat ${heating.heater.mode === m ? 'active' : ''}`}
+                      onClick={() => handleResult(controller.setHeater({ mode: m }))}
+                    >
+                      {m === 'comfort' ? 'Conforto' : m === 'eco' ? 'Eco' : m === 'night' ? 'Noite' : 'Boost'}
+                    </button>
+                  ))}
+                </div>
               </div>
             </section>
 
-            {/* Frigorífico 12V */}
-            <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="oneui-card-header" style={{ marginBottom: 0 }}>
-                <div className="card-title-wrap">
-                  <span className="card-icon cold">
-                    <Thermometer size={20} />
-                  </span>
-                  <div>
-                    <h2 className="card-title">Frigorífico 12V</h2>
-                    <p className="card-subtitle oneui-num">
-                      Frig. {cooling.fridge.fridgeTempC.toFixed(1)}°C · Cong.{' '}
-                      {cooling.fridge.freezerTempC.toFixed(1)}°C ({cooling.fridge.powerW}W)
-                    </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                  <div className="card-title-wrap">
+                    <span className="card-icon heat">
+                      <Droplets size={20} />
+                    </span>
+                    <div>
+                      <h2 className="card-title">Boiler / Água Quente</h2>
+                      <p className="card-subtitle oneui-num">
+                        Água atual: {heating.boiler.waterTempC.toFixed(0)}°C · Consumo: {heating.boiler.powerW}W
+                      </p>
+                    </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={cooling.fridge.power}
-                  className="oneui-switch cold"
-                  onClick={() => {
-                    if (cooling.fridge.power) {
-                      setSheet({
-                        title: 'Desligar Frigorífico 12V?',
-                        description: 'Os alimentos podem estragar-se se o frigorífico ficar desligado.',
-                        confirmLabel: 'Desligar',
-                        danger: true,
-                        onConfirm: () => {
-                          setSheet(null);
-                          handleResult(controller.setFridge({ power: false }));
-                        }
-                      });
-                      return;
-                    }
-                    handleResult(controller.setFridge({ power: true }));
-                  }}
-                >
-                  <span className="oneui-switch-thumb" />
-                </button>
-              </div>
-              <div className="segmented-row">
-                {(['normal', 'eco', 'night', 'boost'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`seg-btn cold ${cooling.fridge.mode === m ? 'active' : ''}`}
-                    onClick={() => handleResult(controller.setFridge({ mode: m, power: true }))}
-                  >
-                    {m === 'normal' ? 'Normal' : m === 'eco' ? 'Eco' : m === 'night' ? 'Noite' : 'Boost'}
-                  </button>
-                ))}
-              </div>
-            </section>
+                <div className="segmented-row">
+                  {(['off', '40c', '60c', 'boost'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`seg-btn heat ${heating.boiler.mode === m ? 'active' : ''}`}
+                      onClick={() => {
+                        const res = controller.setBoiler({ mode: m, power: m !== 'off' });
+                        handleResult(res, () => {
+                          handleResult(
+                            controller.setBoiler({ mode: m, power: m !== 'off' }, { allowBatteryOverride: true })
+                          );
+                        });
+                      }}
+                    >
+                      {m === 'off' ? 'Desligado' : m === '40c' ? '40°C Eco' : m === '60c' ? '60°C Duche' : 'Boost'}
+                    </button>
+                  ))}
+                </div>
+              </section>
 
-            {/* Ventoinha de Teto + Boiler */}
-            <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="oneui-card-header" style={{ marginBottom: 0 }}>
-                <div className="card-title-wrap">
-                  <span className="card-icon cold">
-                    <Fan size={20} />
-                  </span>
-                  <div>
-                    <h2 className="card-title">Ventoinha de Teto</h2>
-                    <p className="card-subtitle oneui-num">
-                      {cooling.roofFan.power
-                        ? `${cooling.roofFan.direction === 'out' ? 'Extração' : 'Insuflação'} · ${cooling.roofFan.speedPercent}%`
-                        : 'Desligada'}
-                    </p>
+              <section className="oneui-card">
+                <div className="oneui-card-header" style={{ marginBottom: 8 }}>
+                  <div className="card-title-wrap">
+                    <span className="card-icon cold">
+                      <ShieldCheck size={20} />
+                    </span>
+                    <div>
+                      <h2 className="card-title">Proteção Anti-Gelo (Frost Control)</h2>
+                      <p className="card-subtitle oneui-num">
+                        Exterior {environment.outsideTempC.toFixed(1)}°C · Cabine {environment.cabinTempC.toFixed(1)}°C
+                      </p>
+                    </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={cooling.roofFan.power}
-                  className="oneui-switch cold"
-                  onClick={() => handleResult(controller.setRoofFan({ power: !cooling.roofFan.power }))}
-                >
-                  <span className="oneui-switch-thumb" />
-                </button>
-              </div>
-
-              <PillSlider
-                label="Velocidade Ventoinha"
-                value={cooling.roofFan.speedPercent}
-                min={10}
-                max={100}
-                step={10}
-                unit="%"
-                accentColor="linear-gradient(90deg, #0381fe, #38bdf8)"
-                icon={<Wind size={18} />}
-                onChange={(val) => handleResult(controller.setRoofFan({ speedPercent: val, power: true }))}
-              />
-
-              <div className="segmented-row">
-                <button
-                  type="button"
-                  className={`seg-btn cold ${cooling.roofFan.direction === 'out' ? 'active' : ''}`}
-                  onClick={() => handleResult(controller.setRoofFan({ direction: 'out' }))}
-                >
-                  Extrair Ar
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn cold ${cooling.roofFan.direction === 'in' ? 'active' : ''}`}
-                  onClick={() => handleResult(controller.setRoofFan({ direction: 'in' }))}
-                >
-                  Insuflar Ar
-                </button>
-              </div>
-
-              <hr style={{ border: 'none', borderTop: '1px solid var(--divider)', margin: '4px 0' }} />
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <h3 className="card-title" style={{ fontSize: 15 }}>
-                    Boiler / Água Quente
-                  </h3>
-                  <p className="card-subtitle oneui-num">
-                    Água a {heating.boiler.waterTempC.toFixed(0)}°C · Anti-Gelo:{' '}
-                    {heating.frostProtectionActive ? 'ATIVO' : 'OK'}
-                  </p>
-                </div>
-              </div>
-              <div className="segmented-row">
-                {(['off', '40c', '60c', 'boost'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`seg-btn heat ${heating.boiler.mode === m ? 'active' : ''}`}
-                    onClick={() => {
-                      const res = controller.setBoiler({ mode: m, power: m !== 'off' });
-                      handleResult(res, () => {
-                        handleResult(
-                          controller.setBoiler({ mode: m, power: m !== 'off' }, { allowBatteryOverride: true })
-                        );
-                      });
-                    }}
-                  >
-                    {m === 'off' ? 'OFF' : m === '40c' ? '40°C' : m === '60c' ? '60°C' : 'Boost'}
-                  </button>
-                ))}
-              </div>
-            </section>
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  {heating.frostProtectionActive
+                    ? 'Alerta ativo: temperatura abaixo do limiar de segurança. Recomenda-se manter o aquecimento ligado para proteger depósitos e válvulas.'
+                    : 'Sem risco de congelamento. Monitorização automática ativa abaixo dos 4°C.'}
+                </p>
+              </section>
+            </div>
           </div>
         )}
 
-        {/* ==================== TAB: SISTEMA ==================== */}
-        {tab === 'system' && (
+        {/* ==================== 5. SISTEMA DE LOCALIZAÇÃO ==================== */}
+        {activeModule === 'location' && (
           <div className="grid-2">
-            {/* Tema One UI 9 */}
             <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div>
-                <h2 className="card-title">Aparência One UI 9</h2>
-                <p className="card-subtitle">Modo Escuro OLED puro recomendado para condução noturna</p>
+              <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                <div className="card-title-wrap">
+                  <span className="card-icon">
+                    <MapPin size={20} />
+                  </span>
+                  <div>
+                    <h2 className="card-title">{location.placeName}</h2>
+                    <p className="card-subtitle oneui-num">
+                      {location.lat.toFixed(5)}, {location.lng.toFixed(5)} · Precisão ±{location.accuracyM}m
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={syncDeviceGps}
+                  disabled={locatingGps}
+                  title="Atualizar com GPS do dispositivo"
+                  aria-label="Obter GPS atual"
+                >
+                  <LocateFixed size={18} />
+                </button>
               </div>
+
+              <div className="map-frame-wrap">
+                <iframe
+                  title="Mapa de localização da Hymer"
+                  className="map-frame"
+                  src={buildOsmEmbedUrl(location.lat, location.lng)}
+                  loading="lazy"
+                />
+              </div>
+
+              <div className="now-brief-metrics">
+                <div className="metric-chip">
+                  <span className="metric-chip-label">Velocidade</span>
+                  <span className="metric-chip-val oneui-num" style={{ fontSize: 18 }}>
+                    {location.speedKmh} km/h
+                  </span>
+                </div>
+                <div className="metric-chip">
+                  <span className="metric-chip-label">Altitude</span>
+                  <span className="metric-chip-val oneui-num" style={{ fontSize: 18 }}>
+                    {location.altitudeM} m
+                  </span>
+                </div>
+                <div className="metric-chip">
+                  <span className="metric-chip-label">Rumo</span>
+                  <span className="metric-chip-val oneui-num" style={{ fontSize: 18 }}>
+                    {location.headingDeg}°
+                  </span>
+                </div>
+              </div>
+
+              <div className="segmented-row">
+                <a
+                  href={`https://www.google.com/maps?q=${location.lat},${location.lng}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="seg-btn active"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}
+                >
+                  <ExternalLink size={15} />
+                  <span>Abrir no Google Maps</span>
+                </a>
+                <button
+                  type="button"
+                  className="seg-btn"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  onClick={() => void copyCoordinates()}
+                >
+                  <Copy size={15} />
+                  <span>Copiar GPS</span>
+                </button>
+              </div>
+            </section>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {/* Geofence Anti-Movimento */}
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                  <div className="card-title-wrap">
+                    <span className={`card-icon ${location.geofence.breached ? 'heat' : 'solar'}`}>
+                      <Compass size={20} />
+                    </span>
+                    <div>
+                      <h2 className="card-title">Geofence (Perímetro Seguro)</h2>
+                      <p className="card-subtitle oneui-num">
+                        {location.geofence.enabled
+                          ? `Ativo · Raio ${location.geofence.radiusM}m · Distância ${location.geofence.distanceFromAnchorM}m`
+                          : 'Desativado'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={location.geofence.enabled}
+                    className="oneui-switch"
+                    onClick={() =>
+                      handleResult(controller.setGeofence({ enabled: !location.geofence.enabled, recenter: true }))
+                    }
+                  >
+                    <span className="oneui-switch-thumb" />
+                  </button>
+                </div>
+
+                <div className="segmented-row">
+                  {([100, 250, 500] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      className={`seg-btn ${location.geofence.radiusM === r ? 'active' : ''}`}
+                      onClick={() => handleResult(controller.setGeofence({ radiusM: r }))}
+                    >
+                      Raio {r}m
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={() => {
+                      handleResult(controller.setGeofence({ recenter: true, enabled: true }));
+                      showNotice('Ponto de ancoragem Geofence centrado na posição atual.');
+                    }}
+                  >
+                    Centrar Aqui
+                  </button>
+                </div>
+              </section>
+
+              {/* Paragens / Pernoitas Guardadas */}
+              <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="oneui-card-header" style={{ marginBottom: 0 }}>
+                  <div className="card-title-wrap">
+                    <span className="card-icon">
+                      <Mountain size={20} />
+                    </span>
+                    <div>
+                      <h2 className="card-title">Paragens e Pernoitas</h2>
+                      <p className="card-subtitle">Guarda os teus melhores spots da Hymer</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="text"
+                    className="oneui-input"
+                    placeholder="Ex.: Praia da Costa Nova..."
+                    value={stopNameInput}
+                    onChange={(e) => setStopNameInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="seg-btn active"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    onClick={() => {
+                      const res = controller.saveCurrentStop(stopNameInput);
+                      handleResult(res);
+                      if (res.ok) setStopNameInput('');
+                    }}
+                  >
+                    <BookmarkPlus size={16} />
+                    <span>Guardar</span>
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {location.savedStops.map((stop) => (
+                    <div key={stop.id} className="stop-row">
+                      <div>
+                        <strong style={{ display: 'block', fontSize: 14 }}>{stop.name}</strong>
+                        <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          {stop.lat.toFixed(4)}, {stop.lng.toFixed(4)} · {stop.altitudeM}m alt.
+                        </span>
+                      </div>
+                      <a
+                        href={`https://www.google.com/maps?q=${stop.lat},${stop.lng}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="icon-btn"
+                        aria-label={`Abrir ${stop.name} no Google Maps`}
+                      >
+                        <ExternalLink size={16} />
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Folha de Definições, Simulador e Atualizações APK */}
+      {settingsOpen && (
+        <div
+          className="sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Definições e Atualizações"
+          onClick={() => setSettingsOpen(false)}
+        >
+          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h2 className="card-title" style={{ fontSize: 20 }}>
+                  Definições da Hymer
+                </h2>
+                <p className="card-subtitle oneui-num">
+                  v{appVersion.versionName} (build #{appVersion.versionCode})
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSettingsOpen(false)}
+                aria-label="Fechar definições"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div>
+              <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
+                Tema One UI 9
+              </span>
               <div className="segmented-row">
                 <button
                   type="button"
@@ -959,39 +1305,31 @@ export const App: React.FC = () => {
                   className={`seg-btn ${theme === 'night-sleep' ? 'active' : ''}`}
                   onClick={() => setTheme('night-sleep')}
                 >
-                  Dormir (Sem Luz Azul)
+                  Dormir
                 </button>
               </div>
-            </section>
+            </div>
 
-            {/* Atualizações Automáticas APK (GitHub Releases) */}
-            <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="oneui-card-header" style={{ marginBottom: 0 }}>
-                <div>
-                  <h2 className="card-title">Atualizações da APK (Produção)</h2>
-                  <p className="card-subtitle oneui-num">
-                    Versão atual: v{appVersion.versionName} (build #{appVersion.versionCode})
-                  </p>
-                </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 14 }}>Atualizações APK (GitHub Releases)</strong>
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="seg-btn"
                   onClick={() => void runUpdateCheck()}
                   disabled={checkingUpdate}
-                  aria-label="Verificar atualizações"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 >
-                  <RefreshCw size={18} />
+                  <RefreshCw size={14} />
+                  <span>{checkingUpdate ? 'A verificar...' : 'Verificar'}</span>
                 </button>
               </div>
 
               {updateInfo?.status === 'update_available' && updateInfo.remote ? (
                 <div className="alert-banner info">
-                  <CheckCircle2 size={20} color="var(--accent-samsung)" style={{ flexShrink: 0 }} />
+                  <CheckCircle2 size={18} color="var(--accent-samsung)" style={{ flexShrink: 0 }} />
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <strong>Nova versão v{updateInfo.remote.versionName} pronta!</strong>
-                    <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                      {updateInfo.remote.notes || 'Nova build publicada automaticamente a partir da branch main.'}
-                    </span>
+                    <strong>Nova versão v{updateInfo.remote.versionName} disponível</strong>
                     <a
                       href={updateInfo.remote.apkUrl}
                       className="oneui-btn primary"
@@ -1000,37 +1338,33 @@ export const App: React.FC = () => {
                         alignItems: 'center',
                         justifyContent: 'center',
                         textDecoration: 'none',
-                        width: 'fit-content'
+                        minHeight: 44
                       }}
                     >
-                      Descarregar e Atualizar APK
+                      Descarregar APK
                     </a>
                   </div>
                 </div>
               ) : (
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-                  {checkingUpdate
-                    ? 'A verificar GitHub Releases...'
-                    : updateInfo?.status === 'up_to_date'
-                      ? 'A aplicação está atualizada com a última versão de produção.'
-                      : updateInfo?.errorMessage ?? 'Pronta para verificar atualizações via GitHub Releases.'}
+                  {updateInfo?.status === 'up_to_date'
+                    ? 'A aplicação está na última versão de produção.'
+                    : updateInfo?.errorMessage ?? 'Pronta para verificar atualizações.'}
                 </p>
               )}
-            </section>
+            </div>
 
-            {/* Painel de Testes do Simulador */}
-            <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div>
-                <h2 className="card-title">Laboratório do Simulador</h2>
-                <p className="card-subtitle">Testa regras de segurança elétrica e térmica sem hardware ligado</p>
-              </div>
+            <div>
+              <span className="metric-chip-label" style={{ display: 'block', marginBottom: 8 }}>
+                Laboratório do Simulador (Testes de Segurança)
+              </span>
               <div className="segmented-row">
                 <button
                   type="button"
                   className="seg-btn"
                   onClick={() => {
                     controller.simulateCondition('low_battery');
-                    showNotice('Simulação: Bateria crítica a 10% sem rede 230V.');
+                    showNotice('Simulação: Bateria crítica a 10%.');
                   }}
                 >
                   Bateria 10%
@@ -1040,7 +1374,7 @@ export const App: React.FC = () => {
                   className="seg-btn"
                   onClick={() => {
                     controller.simulateCondition('extreme_heat');
-                    showNotice('Simulação: Calor extremo (38,5°C exterior).');
+                    showNotice('Simulação: Calor 38,5°C.');
                   }}
                 >
                   Calor 38,5°C
@@ -1050,7 +1384,7 @@ export const App: React.FC = () => {
                   className="seg-btn"
                   onClick={() => {
                     controller.simulateCondition('frost');
-                    showNotice('Simulação: Geada (-2,5°C) e bateria fria.');
+                    showNotice('Simulação: Geada -2,5°C.');
                   }}
                 >
                   Geada -2,5°C
@@ -1059,8 +1393,18 @@ export const App: React.FC = () => {
                   type="button"
                   className="seg-btn"
                   onClick={() => {
+                    controller.simulateCondition('geofence_breach');
+                    showNotice('Simulação: Alerta Geofence (movimento detetado).');
+                  }}
+                >
+                  Testar Geofence
+                </button>
+                <button
+                  type="button"
+                  className="seg-btn"
+                  onClick={() => {
                     controller.simulateCondition('toggle_shore');
-                    showNotice('Simulação: Estado da Rede 230V alternado.');
+                    showNotice('Rede 230V alternada.');
                   }}
                 >
                   Alternar 230V
@@ -1070,26 +1414,26 @@ export const App: React.FC = () => {
                   className="seg-btn"
                   onClick={() => {
                     controller.simulateCondition('toggle_offline');
-                    showNotice('Simulação: Estado Offline alternado.');
+                    showNotice('Estado Offline alternado.');
                   }}
                 >
-                  Alternar Offline
+                  Offline
                 </button>
                 <button
                   type="button"
                   className="seg-btn active"
                   onClick={() => {
                     controller.simulateCondition('normal');
-                    showNotice('Simulador reposto para valores normais.');
+                    showNotice('Simulador reposto ao normal.');
                   }}
                 >
                   Repor Normal
                 </button>
               </div>
-            </section>
+            </div>
           </div>
-        )}
-      </main>
+        </div>
+      )}
 
       <BottomSheet
         open={Boolean(sheet)}

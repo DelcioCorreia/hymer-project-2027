@@ -62,6 +62,13 @@ Consultar o esquema de tipos completo em [state-schema.ts](./references/state-sc
 - **Proteção Anti-Gelo (*Frost Control*)**:
   - Ativa alerta quando a temperatura interior ou da zona técnica/depósito desce abaixo de `4°C`.
 
+### D. Sistema de Localização (GPS e Segurança)
+- **Telemetria GPS**: `lat`, `lng`, `altitudeM`, `speedKmh`, `headingDeg`, `accuracyM`, `placeName`, `isMoving`, `source` (`device_gps | tracker | simulator`), `lastFixAt`.
+- **Geofence / Alerta de Movimento**:
+  - Permite ativar um perímetro virtual (ex.: 100m, 250m, 500m) quando estacionada. Se a autocaravana sair do raio configurado, gera alerta crítico `GEOFENCE_BREACH`.
+- **Registo de Paragens / Pernoitas**:
+  - Guardar a localização atual como ponto de estacionamento/pernoita e abrir diretamente no Google Maps ou copiar coordenadas.
+
 ## 3. Regras de Segurança Obrigatórias (*Fail-Safe*)
 
 Implementar todas estas regras no `CamperController` antes de enviar qualquer comando ao `HardwareAdapter`:
