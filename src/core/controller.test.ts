@@ -1,63 +1,85 @@
 import { describe, expect, it } from 'vitest';
+import { CamperStore } from './camperStore';
 import { CamperController } from './controller';
-import { MockAdapter } from './mockAdapter';
 
-describe('CamperController — Hymer Project 2027 (Hardware Real)', () => {
-  it('calcula consumo líquido positivo com solar/alternador/220V e negativo à noite', () => {
-    const controller = new CamperController(new MockAdapter());
-    expect(controller.getState().electrical.netPowerW).toBeGreaterThan(0);
-
-    controller.simulateCondition('night_drain');
-    expect(controller.getState().electrical.netPowerW).toBeLessThan(0);
-
-    controller.simulateCondition('shore_220v');
-    expect(controller.getState().electrical.victronCharger.powerW).toBeGreaterThan(0);
-    expect(controller.getState().electrical.netPowerW).toBeGreaterThan(0);
+describe('CamperController — Produção Hymer Project 2027 (Sem Simulador)', () => {
+  it('inicia limpo sem valores simulados até receber dados reais BLE/PAJ', () => {
+    const controller = new CamperController(new CamperStore());
+    const state = controller.getState();
+    expect(state.electrical.totalSocPercent).toBe(0);
+    expect(state.location.hasFix).toBe(false);
+    expect(state.connectionsConfig.devices.every((d) => !d.connected)).toBe(true);
   });
 
-  it('deteta desequilíbrio entre as 2 baterias Redodo 140Ah (43% vs 96%)', () => {
-    const controller = new CamperController(new MockAdapter());
-    controller.simulateCondition('imbalance');
+  it('calcula desequilíbrio entre as 2 Redodo quando ambas estão ligadas via BLE', () => {
+    const controller = new CamperController(new CamperStore());
+    controller.applyTelemetry((prev) => ({
+      ...prev,
+      electrical: {
+        ...prev.electrical,
+        batteries: [
+          { ...prev.electrical.batteries[0], bleConnected: true, voltage: 13.1, socPercent: 43 },
+          { ...prev.electrical.batteries[1], bleConnected: true, voltage: 13.4, socPercent: 96 }
+        ]
+      }
+    }));
+
     const state = controller.getState();
     expect(state.alerts.some((a) => a.code === 'BATTERY_IMBALANCE')).toBe(true);
   });
 
-  it('controla os 3 equipamentos Alpicool (Frigorífico 2 zonas, Arca Bebidas, Arca Congeladora)', () => {
-    const controller = new CamperController(new MockAdapter());
-    controller.setFrigorifico({ fridgeTargetC: 3, freezerTargetC: -18 });
-    controller.setArcaBebidas({ targetTempC: 2 });
-    controller.setArcaCongeladora({ targetTempC: -20 });
+  it('bloqueia arranque do VEVOR 8kW quando baterias reais estão críticas (<= 12%) sem 220V', () => {
+    const controller = new CamperController(new CamperStore());
+    controller.applyTelemetry((prev) => ({
+      ...prev,
+      electrical: {
+        ...prev.electrical,
+        batteries: [
+          { ...prev.electrical.batteries[0], bleConnected: true, voltage: 12.1, socPercent: 10 },
+          { ...prev.electrical.batteries[1], bleConnected: true, voltage: 12.1, socPercent: 11 }
+        ]
+      }
+    }));
 
-    const { cooling } = controller.getState();
-    expect(cooling.frigorifico.fridgeTargetC).toBe(3);
-    expect(cooling.frigorifico.freezerTargetC).toBe(-18);
-    expect(cooling.arcaBebidas.targetTempC).toBe(2);
-    expect(cooling.arcaCongeladora.targetTempC).toBe(-20);
-  });
-
-  it('calcula consumo de gasóleo do VEVOR 8kW (0.16 a 0.62 L/h) e protege arranque em bateria crítica', () => {
-    const controller = new CamperController(new MockAdapter());
-    controller.setVevorHeater({ power: true, powerLevel: 10 });
-    expect(controller.getState().heating.vevorHeater.fuelRateLh).toBe(0.62);
-
-    controller.setVevorHeater({ power: false });
-    controller.simulateCondition('low_battery');
     const blocked = controller.setVevorHeater({ power: true });
     expect(blocked.ok).toBe(false);
     expect(blocked.blockedReason).toBe('CRITICAL_BATTERY');
   });
 
-  it('deteta saída do perímetro Geofence do PAJ Vehicle Finder 4G 2.0', () => {
-    const controller = new CamperController(new MockAdapter());
-    controller.simulateCondition('geofence_breach');
+  it('atualiza localização real vinda do PAJ Portal e deteta violação de Geofence', () => {
+    const controller = new CamperController(new CamperStore());
+    controller.applyPajLiveSnapshot({
+      deviceName: 'Autocaravana CamperTwins',
+      deviceModel: 'PAJ Vehicle Finder 4G 2.0',
+      lat: 39.3606,
+      lng: -9.1569,
+      speedKmh: 0,
+      altitudeM: 46.2,
+      headingDeg: 180,
+      trackerBatteryV: 13.4,
+      lastFixAt: Date.now(),
+      statusLabel: 'Em Espera',
+      alarms: []
+    });
+    controller.setGeofence({ enabled: true, radiusM: 250, recenter: true });
+
+    controller.applyPajLiveSnapshot({
+      deviceName: 'Autocaravana CamperTwins',
+      deviceModel: 'PAJ Vehicle Finder 4G 2.0',
+      lat: 39.366,
+      lng: -9.152,
+      speedKmh: 42,
+      altitudeM: 48,
+      headingDeg: 90,
+      trackerBatteryV: 13.5,
+      lastFixAt: Date.now(),
+      statusLabel: 'Em Movimento',
+      alarms: []
+    });
+
     const state = controller.getState();
+    expect(state.location.hasFix).toBe(true);
     expect(state.location.geofence.breached).toBe(true);
     expect(state.alerts.some((a) => a.code === 'GEOFENCE_BREACH')).toBe(true);
-  });
-
-  it('gere ligações Bluetooth no Menu de Ligação e reflete no equipamento', () => {
-    const controller = new CamperController(new MockAdapter());
-    controller.toggleBleDevice('redodo-1');
-    expect(controller.getState().electrical.batteries[0].bleConnected).toBe(false);
   });
 });

@@ -31,7 +31,13 @@ import {
 } from 'lucide-react';
 import { BottomSheet } from './components/BottomSheet';
 import { PillSlider } from './components/PillSlider';
-import { isNativeBleAvailable, scanRealBleDevices, type DiscoveredBleDevice } from './adapters/bleManager';
+import {
+  connectBleDevice,
+  disconnectBleDevice,
+  isNativeBleAvailable,
+  scanRealBleDevices,
+  type DiscoveredBleDevice
+} from './adapters/bleManager';
 import {
   clearPajSession,
   fetchPajLiveSnapshot,
@@ -39,8 +45,8 @@ import {
   loginPajPortal,
   type PajSession
 } from './adapters/pajClient';
+import { CamperStore } from './core/camperStore';
 import { CamperController } from './core/controller';
-import { MockAdapter } from './core/mockAdapter';
 import type { AlpicoolMode, BatteryProtectLevel, CamperState, CommandResult, ThemeMode } from './core/types';
 import { checkForApkUpdate, getAppVersionInfo, notifyOtaReady, type UpdateCheckResult } from './core/updater';
 
@@ -54,8 +60,12 @@ interface PendingSheet {
   onConfirm: () => void;
 }
 
+function formatTemp(val: number | null, digits = 1): string {
+  return val === null ? '--°C' : `${val.toFixed(digits)}°C`;
+}
+
 function formatMinutes(min: number): string {
-  if (min < 0) return 'A carregar';
+  if (min < 0) return 'Sem descarga';
   const hours = Math.floor(min / 60);
   const days = Math.floor(hours / 24);
   const remH = hours % 24;
@@ -69,7 +79,7 @@ function buildGoogleMapsEmbedUrl(lat: number, lng: number): string {
 }
 
 export const App: React.FC = () => {
-  const controller = useMemo(() => new CamperController(new MockAdapter()), []);
+  const controller = useMemo(() => new CamperController(new CamperStore()), []);
   const [state, setState] = useState<CamperState>(() => controller.getState());
   const [activeModule, setActiveModule] = useState<ModuleId>('home');
   const [theme, setTheme] = useState<ThemeMode>('dark');
@@ -91,12 +101,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void notifyOtaReady();
-    const unsub = controller.subscribe(setState);
-    controller.start();
-    return () => {
-      unsub();
-      controller.stop();
-    };
+    return controller.subscribe(setState);
   }, [controller]);
 
   const syncPajNow = async (sessionToUse: PajSession, silent = false) => {
@@ -185,7 +190,7 @@ export const App: React.FC = () => {
 
   const syncDeviceGps = () => {
     if (!('geolocation' in navigator)) {
-      showNotice('GPS do dispositivo indisponível neste ambiente.');
+      showNotice('GPS do dispositivo indisponível.');
       return;
     }
     setLocatingGps(true);
@@ -199,7 +204,7 @@ export const App: React.FC = () => {
           speedKmh: pos.coords.speed ? pos.coords.speed * 3.6 : 0,
           headingDeg: pos.coords.heading ?? undefined
         });
-        showNotice('Posição GPS sincronizada com o dispositivo.');
+        showNotice('Posição GPS atualizada.');
       },
       () => {
         setLocatingGps(false);
@@ -210,6 +215,10 @@ export const App: React.FC = () => {
   };
 
   const copyCoordinates = async () => {
+    if (state.location.lat === null || state.location.lng === null) {
+      showNotice('Sem coordenadas GPS disponíveis.');
+      return;
+    }
     const coords = `${state.location.lat.toFixed(5)}, ${state.location.lng.toFixed(5)}`;
     try {
       await navigator.clipboard.writeText(coords);
@@ -220,35 +229,58 @@ export const App: React.FC = () => {
   };
 
   const triggerBleScan = async () => {
-    setScanningBle(true);
-    if (isNativeBleAvailable()) {
-      showNotice('A procurar dispositivos Bluetooth BLE reais à volta da Hymer...');
-      try {
-        const list = await scanRealBleDevices(5000);
-        setDiscoveredBle(list);
-        showNotice(`Procura BLE concluída: ${list.length} dispositivo(s) encontrado(s).`);
-      } catch (err) {
-        showNotice(
-          `Erro Bluetooth: ${err instanceof Error ? err.message : 'verifica se o Bluetooth e permissões estão ativos.'}`
-        );
-      } finally {
-        setScanningBle(false);
-      }
+    if (!isNativeBleAvailable()) {
+      showNotice('Bluetooth BLE real disponível apenas na APK Android instalada no telemóvel.');
       return;
     }
-
-    showNotice('Modo Simulador: a procurar dispositivos virtuais (instala a APK para BLE real)...');
-    setTimeout(() => {
+    setScanningBle(true);
+    showNotice('A procurar dispositivos Bluetooth BLE à volta da Hymer...');
+    try {
+      const list = await scanRealBleDevices(5000);
+      setDiscoveredBle(list);
+      showNotice(`Procura BLE concluída: ${list.length} dispositivo(s) encontrado(s).`);
+    } catch (err) {
+      showNotice(
+        `Erro Bluetooth: ${err instanceof Error ? err.message : 'verifica se o Bluetooth e permissões estão ativos.'}`
+      );
+    } finally {
       setScanningBle(false);
-      showNotice('Procura simulada concluída: 8 equipamentos detetados.');
-    }, 1200);
+    }
+  };
+
+  const handleToggleBleDevice = async (devId: string, bleAddress: string, currentlyConnected: boolean) => {
+    if (!isNativeBleAvailable()) {
+      showNotice('Ligações Bluetooth requerem a APK instalada no telemóvel Android.');
+      return;
+    }
+    try {
+      if (currentlyConnected) {
+        await disconnectBleDevice(bleAddress);
+        controller.setBleDeviceConnected(devId, false, null);
+        showNotice('Dispositivo Bluetooth desligado.');
+      } else {
+        await connectBleDevice(bleAddress);
+        controller.setBleDeviceConnected(devId, true, -60);
+        showNotice('Dispositivo Bluetooth ligado.');
+      }
+    } catch (err) {
+      showNotice(
+        `Falha Bluetooth: ${err instanceof Error ? err.message : 'dispositivo fora de alcance ou não emparelhado.'}`
+      );
+    }
   };
 
   const { electrical, cooling, heating, location, connectionsConfig, alerts } = state;
+  const hasBatteryReading = electrical.batteries.some((b) => b.bleConnected && b.voltage > 0);
   const totalSoc = Math.round(electrical.totalSocPercent);
   const isCharging = electrical.netPowerW >= 0;
-  const socColor =
-    totalSoc <= 15 ? 'var(--semantic-danger)' : totalSoc <= 25 ? 'var(--semantic-warn)' : 'var(--semantic-solar)';
+  const socColor = !hasBatteryReading
+    ? 'var(--text-secondary)'
+    : totalSoc <= 15
+      ? 'var(--semantic-danger)'
+      : totalSoc <= 25
+        ? 'var(--semantic-warn)'
+        : 'var(--semantic-solar)';
   const bleConnectedCount = connectionsConfig.devices.filter((d) => d.connected).length;
 
   const activeSources: string[] = [];
@@ -333,7 +365,7 @@ export const App: React.FC = () => {
                 background: activeModule === 'connections' ? 'var(--accent-samsung)' : 'var(--bg-surface)',
                 color: activeModule === 'connections' ? '#ffffff' : 'var(--text-primary)'
               }}
-              title="Abrir Menu de Ligação (Bluetooth, PAJ, Definições e APK)"
+              title="Abrir Menu de Ligação (Bluetooth, PAJ, Permissões e APK)"
             >
               <Bluetooth size={15} />
               <span className="oneui-num">
@@ -381,7 +413,8 @@ export const App: React.FC = () => {
                   2× REDODO 140Ah (280Ah) · TEMPO REAL
                 </span>
                 <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  {electrical.bankVoltage.toFixed(1)}V · {formatMinutes(electrical.estimatedMinutesLeft)}
+                  {electrical.bankVoltage > 0 ? `${electrical.bankVoltage.toFixed(1)}V` : '-- V'} ·{' '}
+                  {formatMinutes(electrical.estimatedMinutesLeft)}
                 </span>
               </div>
 
@@ -389,7 +422,7 @@ export const App: React.FC = () => {
                 <div className="metric-chip" onClick={() => setActiveModule('electrical')} style={{ cursor: 'pointer' }}>
                   <span className="metric-chip-label">Nível de Bateria</span>
                   <span className="metric-chip-val oneui-num" style={{ color: socColor, fontSize: 26 }}>
-                    {totalSoc}%
+                    {hasBatteryReading ? `${totalSoc}%` : '--%'}
                   </span>
                 </div>
                 <div className="metric-chip" onClick={() => setActiveModule('electrical')} style={{ cursor: 'pointer' }}>
@@ -398,21 +431,24 @@ export const App: React.FC = () => {
                     className="metric-chip-val oneui-num"
                     style={{
                       fontSize: 24,
-                      color: isCharging ? 'var(--semantic-solar)' : 'var(--semantic-heat)'
+                      color:
+                        electrical.netPowerW === 0
+                          ? 'var(--text-secondary)'
+                          : isCharging
+                            ? 'var(--semantic-solar)'
+                            : 'var(--semantic-heat)'
                     }}
                   >
-                    {electrical.netPowerW >= 0 ? '+' : ''}
-                    {electrical.netPowerW}W
+                    {electrical.netPowerW > 0 ? `+${electrical.netPowerW}W` : `${electrical.netPowerW}W`}
                   </span>
                   <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                    {electrical.netCurrentA >= 0 ? '+' : ''}
-                    {electrical.netCurrentA.toFixed(1)} A
+                    {electrical.netCurrentA > 0 ? `+${electrical.netCurrentA.toFixed(1)}` : electrical.netCurrentA.toFixed(1)} A
                   </span>
                 </div>
                 <div className="metric-chip" onClick={() => setActiveModule('electrical')} style={{ cursor: 'pointer' }}>
                   <span className="metric-chip-label">Cargas Ativas</span>
                   <span className="metric-chip-val oneui-num" style={{ fontSize: 22 }}>
-                    -{electrical.totalLoadW}W
+                    {electrical.totalLoadW > 0 ? `-${electrical.totalLoadW}W` : '0W'}
                   </span>
                   <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Frio + Calor</span>
                 </div>
@@ -432,7 +468,9 @@ export const App: React.FC = () => {
                   ))
                 ) : (
                   <span className="status-pill" style={{ height: 30, fontSize: 12, color: 'var(--text-secondary)' }}>
-                    Sem geração ativa (A consumir das baterias Redodo)
+                    {hasBatteryReading
+                      ? 'Sem geração ativa (A consumir das baterias Redodo)'
+                      : 'Liga os equipamentos BLE no Menu de Ligação'}
                   </span>
                 )}
               </div>
@@ -448,7 +486,6 @@ export const App: React.FC = () => {
               </div>
 
               <div className="grid-tiles">
-                {/* 1. Frigorífico CR50-X */}
                 <button
                   type="button"
                   className={`quick-tile ${cooling.frigorifico.power ? 'active cold' : ''}`}
@@ -463,12 +500,11 @@ export const App: React.FC = () => {
                   <div>
                     <div className="quick-tile-title">Frigorífico</div>
                     <div className="quick-tile-sub oneui-num">
-                      {cooling.frigorifico.fridgeTempC.toFixed(1)}°C / {cooling.frigorifico.freezerTempC.toFixed(0)}°C
+                      {formatTemp(cooling.frigorifico.fridgeTempC)} / {formatTemp(cooling.frigorifico.freezerTempC, 0)}
                     </div>
                   </div>
                 </button>
 
-                {/* 2. Arca Bebidas P18 */}
                 <button
                   type="button"
                   className={`quick-tile ${cooling.arcaBebidas.power ? 'active cold' : ''}`}
@@ -483,12 +519,11 @@ export const App: React.FC = () => {
                   <div>
                     <div className="quick-tile-title">Arca Bebidas</div>
                     <div className="quick-tile-sub oneui-num">
-                      {cooling.arcaBebidas.currentTempC.toFixed(1)}°C (Alvo {cooling.arcaBebidas.targetTempC}°C)
+                      {formatTemp(cooling.arcaBebidas.currentTempC)} (Alvo {cooling.arcaBebidas.targetTempC}°C)
                     </div>
                   </div>
                 </button>
 
-                {/* 3. Arca Congeladora GE50 */}
                 <button
                   type="button"
                   className={`quick-tile ${cooling.arcaCongeladora.power ? 'active cold' : ''}`}
@@ -505,12 +540,11 @@ export const App: React.FC = () => {
                   <div>
                     <div className="quick-tile-title">Arca Congeladora</div>
                     <div className="quick-tile-sub oneui-num">
-                      {cooling.arcaCongeladora.currentTempC.toFixed(1)}°C (Alvo {cooling.arcaCongeladora.targetTempC}°C)
+                      {formatTemp(cooling.arcaCongeladora.currentTempC)} (Alvo {cooling.arcaCongeladora.targetTempC}°C)
                     </div>
                   </div>
                 </button>
 
-                {/* 4. Aquecedor VEVOR 8kW */}
                 <button
                   type="button"
                   className={`quick-tile ${heating.vevorHeater.power ? 'active heat' : ''}`}
@@ -533,7 +567,7 @@ export const App: React.FC = () => {
                     <div className="quick-tile-sub oneui-num">
                       {heating.vevorHeater.power
                         ? `Alvo ${heating.vevorHeater.targetTempC}°C · ${heating.vevorHeater.fuelRateLh} L/h`
-                        : `Cabine ${state.environment.cabinTempC.toFixed(1)}°C`}
+                        : `Cabine ${formatTemp(state.environment.cabinTempC)}`}
                     </div>
                   </div>
                 </button>
@@ -550,24 +584,50 @@ export const App: React.FC = () => {
                   <div>
                     <h2 className="card-title">Localização em Tempo Real (Google Maps)</h2>
                     <p className="card-subtitle">
-                      {location.addressLine}, {location.postalCity} · {location.statusLabel}
+                      {location.hasFix
+                        ? `${location.addressLine} · ${location.statusLabel}`
+                        : 'Sem sinal PAJ GPS — inicia sessão no Menu de Ligação'}
                     </p>
                   </div>
                 </div>
-                <button type="button" className="seg-btn" onClick={() => setActiveModule('location')}>
-                  PAJ GPS
+                <button
+                  type="button"
+                  className="seg-btn active"
+                  onClick={() => setActiveModule(location.hasFix ? 'location' : 'connections')}
+                >
+                  {location.hasFix ? 'PAJ GPS' : 'Ligar PAJ'}
                 </button>
               </div>
 
-              <div className="map-frame-wrap">
-                <iframe
-                  title="Localização Google Maps da Autocaravana"
-                  className="map-frame"
-                  src={buildGoogleMapsEmbedUrl(location.lat, location.lng)}
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
-                />
-              </div>
+              {location.hasFix && location.lat !== null && location.lng !== null ? (
+                <div className="map-frame-wrap">
+                  <iframe
+                    title="Localização Google Maps da Autocaravana"
+                    className="map-frame"
+                    src={buildGoogleMapsEmbedUrl(location.lat, location.lng)}
+                    loading="lazy"
+                    referrerPolicy="no-referrer-when-downgrade"
+                  />
+                </div>
+              ) : (
+                <div
+                  className="map-frame-wrap"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 10,
+                    padding: 20,
+                    textAlign: 'center'
+                  }}
+                >
+                  <MapPin size={28} color="var(--text-secondary)" />
+                  <span style={{ fontSize: 14, color: 'var(--text-secondary)' }}>
+                    Faz login no PAJ Portal em <strong>Ligações</strong> para veres a tua autocaravana no mapa Google em tempo real.
+                  </span>
+                </div>
+              )}
             </section>
           </>
         )}
@@ -575,12 +635,12 @@ export const App: React.FC = () => {
         {/* ==================== 2. SISTEMA ELÉTRICO ==================== */}
         {activeModule === 'electrical' && (
           <>
-            {/* 2× Baterias Redodo LiFePO4 12V 140Ah H190 */}
             <div className="grid-2">
               {electrical.batteries.map((bat, idx) => {
                 const batSoc = Math.round(bat.socPercent);
-                const barColor =
-                  batSoc <= 15
+                const barColor = !bat.bleConnected
+                  ? 'var(--text-muted)'
+                  : batSoc <= 15
                     ? 'var(--semantic-danger)'
                     : batSoc <= 25
                       ? 'var(--semantic-warn)'
@@ -613,24 +673,18 @@ export const App: React.FC = () => {
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
                         <strong className="oneui-num" style={{ fontSize: 22, color: barColor }}>
-                          {batSoc}% SOC
+                          {bat.bleConnected ? `${batSoc}% SOC` : '-- % SOC'}
                         </strong>
                         <span className="oneui-num" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                          {bat.voltage.toFixed(1)}V · {bat.currentA >= 0 ? '+' : ''}
-                          {bat.currentA.toFixed(1)}A · {bat.temperatureC.toFixed(1)}°C
+                          {bat.bleConnected
+                            ? `${bat.voltage.toFixed(1)}V · ${bat.currentA >= 0 ? '+' : ''}${bat.currentA.toFixed(1)}A · ${bat.temperatureC.toFixed(1)}°C`
+                            : 'A aguardar Bluetooth'}
                         </span>
                       </div>
-                      <div
-                        style={{
-                          height: 12,
-                          borderRadius: 999,
-                          background: 'var(--slider-track)',
-                          overflow: 'hidden'
-                        }}
-                      >
+                      <div style={{ height: 12, borderRadius: 999, background: 'var(--slider-track)', overflow: 'hidden' }}>
                         <div
                           style={{
-                            width: `${batSoc}%`,
+                            width: `${bat.bleConnected ? batSoc : 0}%`,
                             height: '100%',
                             background: barColor,
                             borderRadius: 999,
@@ -646,8 +700,7 @@ export const App: React.FC = () => {
                         {bat.bleConnected ? 'Bluetooth Online' : 'Bluetooth Offline'}
                       </span>
                       <span className="oneui-num">
-                        {bat.powerW >= 0 ? '+' : ''}
-                        {bat.powerW} W
+                        {bat.bleConnected ? `${bat.powerW >= 0 ? '+' : ''}${bat.powerW} W` : '-- W'}
                       </span>
                     </div>
                   </section>
@@ -655,7 +708,6 @@ export const App: React.FC = () => {
               })}
             </div>
 
-            {/* Renogy MPPT 50A DC-DC + BT-2 & Victron Blue Smart IP22 12V 30A */}
             <div className="grid-2">
               <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div className="oneui-card-header" style={{ marginBottom: 0 }}>
@@ -667,7 +719,9 @@ export const App: React.FC = () => {
                       <h2 className="card-title">Renogy MPPT 50A DC-DC (BT-2)</h2>
                       <p className="card-subtitle">
                         {electrical.renogyDcDc.bleConnected ? 'BT-2 Ligado' : 'BT-2 Offline'} · Motor:{' '}
-                        {electrical.renogyDcDc.starterBatteryV.toFixed(1)}V
+                        {electrical.renogyDcDc.starterBatteryV > 0
+                          ? `${electrical.renogyDcDc.starterBatteryV.toFixed(1)}V`
+                          : '-- V'}
                       </p>
                     </div>
                   </div>
@@ -694,20 +748,12 @@ export const App: React.FC = () => {
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    padding: '12px 14px',
-                    borderRadius: 18,
-                    background: 'var(--bg-surface-elevated)',
-                    fontSize: 13
-                  }}
-                >
+                <div style={{ padding: '12px 14px', borderRadius: 18, background: 'var(--bg-surface-elevated)', fontSize: 13 }}>
                   <strong style={{ display: 'block', marginBottom: 4 }}>
                     {electrical.solarArray.panelCount}× {electrical.solarArray.panelModel} ({electrical.solarArray.totalRatedW}W pico)
                   </strong>
                   <span className="oneui-num" style={{ color: 'var(--text-secondary)' }}>
-                    150W cada · Vmp {electrical.solarArray.vmpV}V · Imp {electrical.solarArray.impA}A · Aproveitamento atual:{' '}
-                    {Math.round((electrical.renogyDcDc.solarPowerW / electrical.solarArray.totalRatedW) * 100)}%
+                    150W cada · Vmp {electrical.solarArray.vmpV}V · Imp {electrical.solarArray.impA}A
                   </span>
                 </div>
               </section>
@@ -721,7 +767,7 @@ export const App: React.FC = () => {
                     <div>
                       <h2 className="card-title">Victron Blue Smart IP22 30A</h2>
                       <p className="card-subtitle oneui-num">
-                        220V: {electrical.victronCharger.shore220vConnected ? 'Ligado' : 'Desligado'} · Estágio:{' '}
+                        {electrical.victronCharger.bleConnected ? 'BLE Ligado' : 'BLE Offline'} · Estágio:{' '}
                         {electrical.victronCharger.stage.toUpperCase()}
                       </p>
                     </div>
@@ -790,7 +836,6 @@ export const App: React.FC = () => {
         {/* ==================== 3. SISTEMA DE FRIO (3× ALPICOOL) ==================== */}
         {activeModule === 'cooling' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* 1. Frigorífico — Alpicool CR50-X (2 zonas) */}
             <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                 <div className="card-title-wrap">
@@ -801,7 +846,7 @@ export const App: React.FC = () => {
                     <h2 className="card-title">Frigorífico</h2>
                     <p className="card-subtitle oneui-num">
                       {cooling.frigorifico.model} · 2 Zonas ·{' '}
-                      {cooling.frigorifico.power ? `${cooling.frigorifico.powerW}W` : 'Desligado'}
+                      {cooling.frigorifico.bleConnected ? 'BLE Ligado' : 'BLE Offline'}
                     </p>
                   </div>
                 </div>
@@ -819,7 +864,7 @@ export const App: React.FC = () => {
               <div className="grid-2">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <span className="metric-chip-label oneui-num">
-                    Zona Frigorífico · Atual: <strong>{cooling.frigorifico.fridgeTempC.toFixed(1)}°C</strong>
+                    Zona Frigorífico · Atual: <strong>{formatTemp(cooling.frigorifico.fridgeTempC)}</strong>
                   </span>
                   <PillSlider
                     label="Alvo Frigorífico"
@@ -835,7 +880,7 @@ export const App: React.FC = () => {
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <span className="metric-chip-label oneui-num">
-                    Zona Congelador · Atual: <strong>{cooling.frigorifico.freezerTempC.toFixed(1)}°C</strong>
+                    Zona Congelador · Atual: <strong>{formatTemp(cooling.frigorifico.freezerTempC)}</strong>
                   </span>
                   <PillSlider
                     label="Alvo Congelador"
@@ -876,7 +921,6 @@ export const App: React.FC = () => {
             </section>
 
             <div className="grid-2">
-              {/* 2. Arca Bebidas — Alpicool P18 18L */}
               <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                   <div className="card-title-wrap">
@@ -886,8 +930,7 @@ export const App: React.FC = () => {
                     <div>
                       <h2 className="card-title">Arca Bebidas</h2>
                       <p className="card-subtitle oneui-num">
-                        {cooling.arcaBebidas.model} · Atual {cooling.arcaBebidas.currentTempC.toFixed(1)}°C (
-                        {cooling.arcaBebidas.powerW}W)
+                        {cooling.arcaBebidas.model} · Atual {formatTemp(cooling.arcaBebidas.currentTempC)}
                       </p>
                     </div>
                   </div>
@@ -938,7 +981,6 @@ export const App: React.FC = () => {
                 </div>
               </section>
 
-              {/* 3. Arca Congeladora — Alpicool GE50 45L */}
               <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                   <div className="card-title-wrap">
@@ -948,8 +990,7 @@ export const App: React.FC = () => {
                     <div>
                       <h2 className="card-title">Arca Congeladora</h2>
                       <p className="card-subtitle oneui-num">
-                        {cooling.arcaCongeladora.model} · Atual {cooling.arcaCongeladora.currentTempC.toFixed(1)}°C (
-                        {cooling.arcaCongeladora.powerW}W)
+                        {cooling.arcaCongeladora.model} · Atual {formatTemp(cooling.arcaCongeladora.currentTempC)}
                       </p>
                     </div>
                   </div>
@@ -1017,7 +1058,7 @@ export const App: React.FC = () => {
                   <div>
                     <h2 className="card-title">{heating.vevorHeater.displayName}</h2>
                     <p className="card-subtitle oneui-num">
-                      {heating.vevorHeater.model} · 0,16–0,62 L/h
+                      {heating.vevorHeater.model} · {heating.vevorHeater.bleConnected ? 'BLE Ligado' : 'BLE Offline'}
                     </p>
                   </div>
                 </div>
@@ -1103,7 +1144,7 @@ export const App: React.FC = () => {
                 <div className="metric-chip">
                   <span className="metric-chip-label">Câmara</span>
                   <span className="metric-chip-val oneui-num" style={{ fontSize: 19 }}>
-                    {heating.vevorHeater.chamberTempC}°C
+                    {formatTemp(heating.vevorHeater.chamberTempC, 0)}
                   </span>
                 </div>
                 <div className="metric-chip">
@@ -1126,8 +1167,7 @@ export const App: React.FC = () => {
               >
                 <Fuel size={20} color="var(--semantic-heat)" />
                 <span style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                  Cabine atual a <strong className="oneui-num">{state.environment.cabinTempC.toFixed(1)}°C</strong> (ext.{' '}
-                  {state.environment.outsideTempC.toFixed(1)}°C). Proteção Anti-Gelo:{' '}
+                  Cabine: <strong className="oneui-num">{formatTemp(state.environment.cabinTempC)}</strong> · Proteção Anti-Gelo:{' '}
                   <strong>{heating.frostProtectionActive ? 'ALERTA ATIVO' : 'Normal'}</strong>.
                 </span>
               </div>
@@ -1151,33 +1191,70 @@ export const App: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={syncDeviceGps}
-                  disabled={locatingGps}
-                  title="Sincronizar GPS"
-                  aria-label="Sincronizar GPS"
-                >
-                  <LocateFixed size={18} />
-                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {pajSession && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => void syncPajNow(pajSession, false)}
+                      disabled={pajLoading}
+                      title="Atualizar do PAJ Portal"
+                      aria-label="Atualizar PAJ Portal"
+                    >
+                      <RefreshCw size={18} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={syncDeviceGps}
+                    disabled={locatingGps}
+                    title="Usar GPS do telemóvel"
+                    aria-label="Usar GPS do telemóvel"
+                  >
+                    <LocateFixed size={18} />
+                  </button>
+                </div>
               </div>
 
-              <div className="map-frame-wrap">
-                <iframe
-                  title="Mapa Google PAJ GPS"
-                  className="map-frame"
-                  src={buildGoogleMapsEmbedUrl(location.lat, location.lng)}
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
-                />
-              </div>
+              {location.hasFix && location.lat !== null && location.lng !== null ? (
+                <div className="map-frame-wrap">
+                  <iframe
+                    title="Mapa Google PAJ GPS"
+                    className="map-frame"
+                    src={buildGoogleMapsEmbedUrl(location.lat, location.lng)}
+                    loading="lazy"
+                    referrerPolicy="no-referrer-when-downgrade"
+                  />
+                </div>
+              ) : (
+                <div
+                  className="map-frame-wrap"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 10,
+                    padding: 20,
+                    textAlign: 'center'
+                  }}
+                >
+                  <MapPin size={28} color="var(--text-secondary)" />
+                  <span style={{ fontSize: 14, color: 'var(--text-secondary)' }}>
+                    Sem posição PAJ carregada. Inicia sessão no Menu de Ligação.
+                  </span>
+                  <button type="button" className="seg-btn active" onClick={() => setActiveModule('connections')}>
+                    Ir para Login PAJ Portal
+                  </button>
+                </div>
+              )}
 
               <div className="now-brief-metrics">
                 <div className="metric-chip">
                   <span className="metric-chip-label">Voltagem PAJ</span>
                   <span className="metric-chip-val oneui-num" style={{ fontSize: 18 }}>
-                    {location.trackerBatteryV.toFixed(1)} V
+                    {location.trackerBatteryV > 0 ? `${location.trackerBatteryV.toFixed(1)} V` : '-- V'}
                   </span>
                 </div>
                 <div className="metric-chip">
@@ -1196,37 +1273,38 @@ export const App: React.FC = () => {
 
               <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                 <strong style={{ color: 'var(--text-primary)' }}>
-                  {location.addressLine}, {location.postalCity} ({location.country})
+                  {location.addressLine} {location.postalCity ? `· ${location.postalCity}` : ''}
                 </strong>
                 <br />
-                {location.parkedSinceLabel} · GPS {location.lat.toFixed(5)}, {location.lng.toFixed(5)}
+                {location.parkedSinceLabel}
               </div>
 
-              <div className="segmented-row">
-                <a
-                  href={`https://www.google.com/maps?q=${location.lat},${location.lng}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="seg-btn active"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}
-                >
-                  <ExternalLink size={15} />
-                  <span>Abrir no Google Maps</span>
-                </a>
-                <button
-                  type="button"
-                  className="seg-btn"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                  onClick={() => void copyCoordinates()}
-                >
-                  <Copy size={15} />
-                  <span>Copiar GPS</span>
-                </button>
-              </div>
+              {location.lat !== null && location.lng !== null && (
+                <div className="segmented-row">
+                  <a
+                    href={`https://www.google.com/maps?q=${location.lat},${location.lng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="seg-btn active"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}
+                  >
+                    <ExternalLink size={15} />
+                    <span>Abrir no Google Maps</span>
+                  </a>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    onClick={() => void copyCoordinates()}
+                  >
+                    <Copy size={15} />
+                    <span>Copiar GPS</span>
+                  </button>
+                </div>
+              )}
             </section>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {/* Geofence + Alarmes PAJ */}
               <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div className="oneui-card-header" style={{ marginBottom: 0 }}>
                   <div className="card-title-wrap">
@@ -1269,31 +1347,36 @@ export const App: React.FC = () => {
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {location.alarms.map((al) => (
-                    <div key={al.id} className="stop-row">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <Bell size={16} color="var(--semantic-heat)" />
-                        <div>
-                          <strong style={{ display: 'block', fontSize: 13 }}>{al.label}</strong>
-                          <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                            {al.timestampLabel}
-                          </span>
+                  {location.alarms.length > 0 ? (
+                    location.alarms.map((al) => (
+                      <div key={al.id} className="stop-row">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <Bell size={16} color="var(--semantic-heat)" />
+                          <div>
+                            <strong style={{ display: 'block', fontSize: 13 }}>{al.label}</strong>
+                            <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                              {al.timestampLabel}
+                            </span>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    ))
+                  ) : (
+                    <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                      Sem alarmes registados no PAJ Portal.
+                    </span>
+                  )}
                 </div>
               </section>
 
-              {/* Paragens / Histórico */}
               <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div className="card-title-wrap">
                   <span className="card-icon">
                     <Mountain size={20} />
                   </span>
                   <div>
-                    <h2 className="card-title">Paragens e Rotas Guardadas</h2>
-                    <p className="card-subtitle">Registo de pernoitas da Hymer</p>
+                    <h2 className="card-title">Paragens Guardadas</h2>
+                    <p className="card-subtitle">Guarda a posição GPS atual da Hymer</p>
                   </div>
                 </div>
 
@@ -1366,37 +1449,17 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="seg-btn active"
-                  onClick={triggerBleScan}
+                  onClick={() => void triggerBleScan()}
                   disabled={scanningBle}
                 >
                   {scanningBle ? 'A procurar...' : 'Procurar BLE'}
                 </button>
               </div>
 
-              <div className="segmented-row">
-                <button
-                  type="button"
-                  className={`seg-btn ${connectionsConfig.mode === 'simulator' ? 'active' : ''}`}
-                  onClick={() => controller.setConnectionMode('simulator')}
-                >
-                  Modo Simulador
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${connectionsConfig.mode === 'ble_live' ? 'active' : ''}`}
-                  onClick={() => {
-                    controller.setConnectionMode('ble_live');
-                    showNotice('Modo Bluetooth Real selecionado (requer APK instalada no dispositivo Android).');
-                  }}
-                >
-                  Bluetooth Real (APK)
-                </button>
-              </div>
-
               {discoveredBle.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span className="metric-chip-label">Dispositivos BLE detetados agora ({discoveredBle.length})</span>
-                  {discoveredBle.slice(0, 6).map((d) => (
+                  <span className="metric-chip-label">Dispositivos BLE encontrados ({discoveredBle.length})</span>
+                  {discoveredBle.slice(0, 8).map((d) => (
                     <div key={d.deviceId} className="stop-row">
                       <div>
                         <strong style={{ display: 'block', fontSize: 13 }}>{d.name}</strong>
@@ -1404,6 +1467,13 @@ export const App: React.FC = () => {
                           {d.deviceId} · {d.rssi} dBm
                         </span>
                       </div>
+                      <button
+                        type="button"
+                        className="seg-btn"
+                        onClick={() => void handleToggleBleDevice(d.deviceId, d.deviceId, false)}
+                      >
+                        Ligar
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -1415,7 +1485,7 @@ export const App: React.FC = () => {
                     <div>
                       <strong style={{ display: 'block', fontSize: 14 }}>{dev.name}</strong>
                       <span className="oneui-num" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                        {dev.brand} · {dev.bleId} · {dev.connected ? `${dev.rssi} dBm` : 'Desligado'}
+                        {dev.brand} · {dev.bleId} · {dev.connected && dev.rssi ? `${dev.rssi} dBm` : 'Desligado'}
                       </span>
                     </div>
                     <button
@@ -1423,7 +1493,7 @@ export const App: React.FC = () => {
                       role="switch"
                       aria-checked={dev.connected}
                       className="oneui-switch"
-                      onClick={() => controller.toggleBleDevice(dev.id)}
+                      onClick={() => void handleToggleBleDevice(dev.id, dev.bleId, dev.connected)}
                     >
                       <span className="oneui-switch-thumb" />
                     </button>
@@ -1432,7 +1502,7 @@ export const App: React.FC = () => {
               </div>
             </section>
 
-            {/* Login PAJ Portal + Permissões + Tema + Auto-Update APK + Simulador */}
+            {/* Login PAJ Portal + Permissões + Tema + Auto-Update APK */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div className="card-title-wrap">
@@ -1525,7 +1595,7 @@ export const App: React.FC = () => {
                     <ShieldCheck size={20} />
                   </span>
                   <div>
-                    <h2 className="card-title">Autorizações Android & Atualizações APK</h2>
+                    <h2 className="card-title">Autorizações Android & Atualizações OTA</h2>
                     <p className="card-subtitle oneui-num">
                       Versão v{appVersion.versionName} (build #{appVersion.versionCode})
                     </p>
@@ -1540,7 +1610,7 @@ export const App: React.FC = () => {
                     <Wifi size={14} /> GPS / Rede: OK
                   </span>
                   <span className="status-pill" style={{ fontSize: 12 }}>
-                    <Power size={14} /> Instalar APK: OK
+                    <Power size={14} /> OTA Ativo
                   </span>
                 </div>
 
@@ -1551,13 +1621,13 @@ export const App: React.FC = () => {
                       : updateInfo?.status === 'update_available' && updateInfo.remote
                         ? `Nova versão v${updateInfo.remote.versionName} pronta!`
                         : updateInfo?.status === 'up_to_date'
-                          ? 'APK atualizada com produção.'
+                          ? 'App atualizada com produção.'
                           : updateInfo?.errorMessage ?? 'Pronta para verificar atualizações.'}
                   </span>
                   <button
                     type="button"
                     className="seg-btn"
-                    onClick={() => void runUpdateCheck()}
+                    onClick={() => void runUpdateCheck(true)}
                     disabled={checkingUpdate}
                     style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                   >
@@ -1579,49 +1649,34 @@ export const App: React.FC = () => {
                     }}
                   >
                     <CheckCircle2 size={18} />
-                    <span>Descarregar e Atualizar APK</span>
+                    <span>Descarregar APK</span>
                   </a>
                 )}
               </section>
 
               <section className="oneui-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <h2 className="card-title">Laboratório do Simulador</h2>
+                <h2 className="card-title">Tema Samsung One UI 9</h2>
                 <div className="segmented-row">
-                  <button type="button" className="seg-btn" onClick={() => controller.simulateCondition('solar_peak')}>
-                    Solar 390W
+                  <button
+                    type="button"
+                    className={`seg-btn ${theme === 'dark' ? 'active' : ''}`}
+                    onClick={() => setTheme('dark')}
+                  >
+                    OLED Escuro
                   </button>
                   <button
                     type="button"
-                    className="seg-btn"
-                    onClick={() => controller.simulateCondition('alternator_drive')}
+                    className={`seg-btn ${theme === 'light' ? 'active' : ''}`}
+                    onClick={() => setTheme('light')}
                   >
-                    Alternador 580W
-                  </button>
-                  <button type="button" className="seg-btn" onClick={() => controller.simulateCondition('shore_220v')}>
-                    Victron 220V
-                  </button>
-                  <button type="button" className="seg-btn" onClick={() => controller.simulateCondition('night_drain')}>
-                    Noite (-W)
-                  </button>
-                  <button type="button" className="seg-btn" onClick={() => controller.simulateCondition('imbalance')}>
-                    Desequilíbrio Redodo
-                  </button>
-                  <button type="button" className="seg-btn" onClick={() => controller.simulateCondition('low_battery')}>
-                    Bateria 10%
+                    Claro Dia
                   </button>
                   <button
                     type="button"
-                    className="seg-btn"
-                    onClick={() => controller.simulateCondition('geofence_breach')}
+                    className={`seg-btn ${theme === 'night-sleep' ? 'active' : ''}`}
+                    onClick={() => setTheme('night-sleep')}
                   >
-                    Alarme PAJ
-                  </button>
-                  <button
-                    type="button"
-                    className="seg-btn active"
-                    onClick={() => controller.simulateCondition('normal')}
-                  >
-                    Repor Normal
+                    Modo Dormir
                   </button>
                 </div>
               </section>

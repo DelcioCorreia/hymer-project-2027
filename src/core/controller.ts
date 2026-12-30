@@ -3,56 +3,41 @@ import type {
   CommandResult,
   CoolingState,
   ElectricalState,
-  HardwareAdapter,
-  HeatingState
+  HeatingState,
+  StateStore
 } from './types';
 
 export class CamperController {
-  private readonly adapter: HardwareAdapter;
+  private readonly store: StateStore;
 
-  constructor(adapter: HardwareAdapter) {
-    this.adapter = adapter;
+  constructor(store: StateStore) {
+    this.store = store;
   }
 
   getState(): CamperState {
-    return this.adapter.getState();
+    return this.store.getState();
   }
 
   subscribe(listener: (state: CamperState) => void): () => void {
-    return this.adapter.subscribe(listener);
+    return this.store.subscribe(listener);
   }
 
-  start(): void {
-    this.adapter.start();
-  }
-
-  stop(): void {
-    this.adapter.stop();
-  }
-
-  private ensureOnline(): CommandResult | null {
-    const state = this.adapter.getState();
-    const staleMs = Date.now() - state.connection.lastUpdatedAt;
-    if (state.connection.status === 'offline' || staleMs > 15_000) {
-      return {
-        ok: false,
-        blockedReason: 'OFFLINE',
-        notice: 'Autocaravana offline há mais de 15s. Verifica o Menu de Ligação.'
-      };
-    }
-    return null;
+  applyTelemetry(updater: (prev: CamperState) => CamperState): void {
+    this.store.applyPatch(updater);
   }
 
   private isCriticalBattery(state: CamperState): boolean {
-    return !state.electrical.victronCharger.shore220vConnected && state.electrical.totalSocPercent <= 12;
+    const hasConnectedBat = state.electrical.batteries.some((b) => b.bleConnected && b.voltage > 0);
+    return (
+      hasConnectedBat &&
+      !state.electrical.victronCharger.shore220vConnected &&
+      state.electrical.totalSocPercent <= 12
+    );
   }
 
   // ==================== SISTEMA ELÉTRICO ====================
   toggleBatteryMosfet(index: 0 | 1): CommandResult {
-    const err = this.ensureOnline();
-    if (err) return err;
-
-    this.adapter.applyPatch((prev) => {
+    this.store.applyPatch((prev) => {
       const nextBats = [...prev.electrical.batteries] as ElectricalState['batteries'];
       nextBats[index] = { ...nextBats[index], mosfetEnabled: !nextBats[index].mosfetEnabled };
       return {
@@ -64,10 +49,7 @@ export class CamperController {
   }
 
   setVictronCharger(patch: Partial<ElectricalState['victronCharger']>): CommandResult {
-    const err = this.ensureOnline();
-    if (err) return err;
-
-    this.adapter.applyPatch((prev) => ({
+    this.store.applyPatch((prev) => ({
       ...prev,
       electrical: {
         ...prev.electrical,
@@ -77,26 +59,9 @@ export class CamperController {
     return { ok: true };
   }
 
-  setRenogyDcDc(patch: Partial<ElectricalState['renogyDcDc']>): CommandResult {
-    const err = this.ensureOnline();
-    if (err) return err;
-
-    this.adapter.applyPatch((prev) => ({
-      ...prev,
-      electrical: {
-        ...prev.electrical,
-        renogyDcDc: { ...prev.electrical.renogyDcDc, ...patch }
-      }
-    }));
-    return { ok: true };
-  }
-
   // ==================== SISTEMA DE FRIO (3× ALPICOOL) ====================
   setFrigorifico(patch: Partial<CoolingState['frigorifico']>): CommandResult {
-    const err = this.ensureOnline();
-    if (err) return err;
-
-    this.adapter.applyPatch((prev) => ({
+    this.store.applyPatch((prev) => ({
       ...prev,
       cooling: {
         ...prev.cooling,
@@ -107,10 +72,7 @@ export class CamperController {
   }
 
   setArcaBebidas(patch: Partial<CoolingState['arcaBebidas']>): CommandResult {
-    const err = this.ensureOnline();
-    if (err) return err;
-
-    const current = this.adapter.getState();
+    const current = this.store.getState();
     if (patch.power === true && this.isCriticalBattery(current)) {
       return {
         ok: false,
@@ -119,7 +81,7 @@ export class CamperController {
       };
     }
 
-    this.adapter.applyPatch((prev) => ({
+    this.store.applyPatch((prev) => ({
       ...prev,
       cooling: {
         ...prev.cooling,
@@ -130,10 +92,7 @@ export class CamperController {
   }
 
   setArcaCongeladora(patch: Partial<CoolingState['arcaCongeladora']>): CommandResult {
-    const err = this.ensureOnline();
-    if (err) return err;
-
-    this.adapter.applyPatch((prev) => ({
+    this.store.applyPatch((prev) => ({
       ...prev,
       cooling: {
         ...prev.cooling,
@@ -148,10 +107,7 @@ export class CamperController {
     patch: Partial<HeatingState['vevorHeater']>,
     options?: { allowBatteryOverride?: boolean }
   ): CommandResult {
-    const err = this.ensureOnline();
-    if (err) return err;
-
-    const current = this.adapter.getState();
+    const current = this.store.getState();
     if (patch.power === true && this.isCriticalBattery(current) && !options?.allowBatteryOverride) {
       return {
         ok: false,
@@ -160,7 +116,7 @@ export class CamperController {
       };
     }
 
-    this.adapter.applyPatch((prev) => ({
+    this.store.applyPatch((prev) => ({
       ...prev,
       heating: {
         ...prev.heating,
@@ -172,12 +128,11 @@ export class CamperController {
 
   // ==================== SISTEMA DE LOCALIZAÇÃO (PAJ GPS) ====================
   setGeofence(patch: { enabled?: boolean; radiusM?: 100 | 250 | 500; recenter?: boolean }): CommandResult {
-    const err = this.ensureOnline();
-    if (err) return err;
-
-    this.adapter.applyPatch((prev) => {
-      const anchorLat = patch.recenter || patch.enabled === true ? prev.location.lat : prev.location.geofence.anchorLat;
-      const anchorLng = patch.recenter || patch.enabled === true ? prev.location.lng : prev.location.geofence.anchorLng;
+    this.store.applyPatch((prev) => {
+      const anchorLat =
+        patch.recenter || patch.enabled === true ? prev.location.lat : prev.location.geofence.anchorLat;
+      const anchorLng =
+        patch.recenter || patch.enabled === true ? prev.location.lng : prev.location.geofence.anchorLng;
       return {
         ...prev,
         location: {
@@ -202,16 +157,19 @@ export class CamperController {
     speedKmh?: number;
     headingDeg?: number;
   }): void {
-    this.adapter.applyPatch((prev) => ({
+    this.store.applyPatch((prev) => ({
       ...prev,
       location: {
         ...prev.location,
+        hasFix: true,
         lat: Number(coords.lat.toFixed(6)),
         lng: Number(coords.lng.toFixed(6)),
         altitudeM: Number((coords.altitudeM ?? prev.location.altitudeM).toFixed(1)),
         speedKmh: Math.round(coords.speedKmh ?? 0),
         headingDeg: Math.round(coords.headingDeg ?? prev.location.headingDeg),
         statusLabel: (coords.speedKmh ?? 0) > 3 ? 'Em Movimento' : 'Em Espera',
+        addressLine: `GPS Dispositivo (${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)})`,
+        postalCity: 'Atualizado agora',
         lastFixAt: Date.now()
       }
     }));
@@ -220,8 +178,12 @@ export class CamperController {
   saveCurrentStop(name: string): CommandResult {
     const clean = name.trim();
     if (!clean) return { ok: false, notice: 'Indica um nome para a paragem.' };
+    const { lat, lng, altitudeM } = this.store.getState().location;
+    if (lat === null || lng === null) {
+      return { ok: false, notice: 'Sem sinal GPS disponível para guardar paragem.' };
+    }
 
-    this.adapter.applyPatch((prev) => ({
+    this.store.applyPatch((prev) => ({
       ...prev,
       location: {
         ...prev.location,
@@ -229,9 +191,9 @@ export class CamperController {
           {
             id: `stop-${Date.now()}`,
             name: clean,
-            lat: prev.location.lat,
-            lng: prev.location.lng,
-            altitudeM: Math.round(prev.location.altitudeM),
+            lat,
+            lng,
+            altitudeM: Math.round(altitudeM),
             savedAt: Date.now()
           },
           ...prev.location.savedStops.slice(0, 9)
@@ -241,11 +203,11 @@ export class CamperController {
     return { ok: true, notice: `Paragem "${clean}" guardada.` };
   }
 
-  // ==================== MENU DE LIGAÇÃO (BLUETOOTH + PAJ + PERMISSÕES) ====================
-  toggleBleDevice(deviceId: string): void {
-    this.adapter.applyPatch((prev) => {
+  // ==================== MENU DE LIGAÇÃO (BLUETOOTH + PAJ) ====================
+  setBleDeviceConnected(deviceId: string, connected: boolean, rssi: number | null = null): void {
+    this.store.applyPatch((prev) => {
       const devices = prev.connectionsConfig.devices.map((d) =>
-        d.id === deviceId ? { ...d, connected: !d.connected } : d
+        d.id === deviceId ? { ...d, connected, rssi: connected ? rssi : null } : d
       );
       const isConn = (id: string) => devices.find((d) => d.id === id)?.connected ?? false;
       const bats = [...prev.electrical.batteries] as ElectricalState['batteries'];
@@ -278,9 +240,13 @@ export class CamperController {
   }
 
   setPajLogin(email: string, loggedIn: boolean): void {
-    this.adapter.applyPatch((prev) => ({
+    this.store.applyPatch((prev) => ({
       ...prev,
-      location: { ...prev.location, pajConnected: loggedIn },
+      location: {
+        ...prev.location,
+        pajConnected: loggedIn,
+        statusLabel: loggedIn ? prev.location.statusLabel : 'Desligado'
+      },
       connectionsConfig: {
         ...prev.connectionsConfig,
         pajPortalEmail: email,
@@ -305,13 +271,14 @@ export class CamperController {
     const fixDate = new Date(data.lastFixAt);
     const timeStr = `${String(fixDate.getHours()).padStart(2, '0')}:${String(fixDate.getMinutes()).padStart(2, '0')}`;
 
-    this.adapter.applyPatch((prev) => ({
+    this.store.applyPatch((prev) => ({
       ...prev,
       location: {
         ...prev.location,
         deviceName: data.deviceName,
         deviceModel: data.deviceModel,
         pajConnected: true,
+        hasFix: true,
         statusLabel: data.statusLabel,
         lat: Number(data.lat.toFixed(6)),
         lng: Number(data.lng.toFixed(6)),
@@ -322,140 +289,11 @@ export class CamperController {
         addressLine: `PAJ GPS Ao Vivo (${data.lat.toFixed(5)}, ${data.lng.toFixed(5)})`,
         postalCity: `Último sinal às ${timeStr}`,
         country: 'PAJ Portal API',
-        parkedSinceLabel: data.statusLabel === 'Em Movimento' ? `Em viagem a ${data.speedKmh} km/h` : `Atualizado às ${timeStr}`,
+        parkedSinceLabel:
+          data.statusLabel === 'Em Movimento' ? `Em viagem a ${data.speedKmh} km/h` : `Atualizado às ${timeStr}`,
         lastFixAt: data.lastFixAt,
-        alarms: data.alarms.length > 0 ? data.alarms : prev.location.alarms
+        alarms: data.alarms
       }
     }));
-  }
-
-  setConnectionMode(mode: 'simulator' | 'ble_live'): void {
-    this.adapter.applyPatch((prev) => ({
-      ...prev,
-      connection: { ...prev.connection, mode },
-      connectionsConfig: { ...prev.connectionsConfig, mode }
-    }));
-  }
-
-  // ==================== SIMULADOR DE CENÁRIOS ====================
-  simulateCondition(
-    preset:
-      | 'normal'
-      | 'solar_peak'
-      | 'alternator_drive'
-      | 'shore_220v'
-      | 'night_drain'
-      | 'low_battery'
-      | 'imbalance'
-      | 'geofence_breach'
-      | 'toggle_offline'
-  ): void {
-    this.adapter.applyPatch((prev) => {
-      switch (preset) {
-        case 'solar_peak':
-          return {
-            ...prev,
-            electrical: {
-              ...prev.electrical,
-              renogyDcDc: { ...prev.electrical.renogyDcDc, solarPowerW: 390, alternatorActive: false, alternatorPowerW: 0 },
-              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: false }
-            }
-          };
-        case 'alternator_drive':
-          return {
-            ...prev,
-            electrical: {
-              ...prev.electrical,
-              renogyDcDc: { ...prev.electrical.renogyDcDc, alternatorActive: true, alternatorPowerW: 580, solarPowerW: 120 },
-              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: false }
-            },
-            location: { ...prev.location, speedKmh: 84, statusLabel: 'Em Movimento' }
-          };
-        case 'shore_220v':
-          return {
-            ...prev,
-            electrical: {
-              ...prev.electrical,
-              renogyDcDc: { ...prev.electrical.renogyDcDc, alternatorActive: false, alternatorPowerW: 0 },
-              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: true }
-            }
-          };
-        case 'night_drain':
-          return {
-            ...prev,
-            electrical: {
-              ...prev.electrical,
-              renogyDcDc: { ...prev.electrical.renogyDcDc, solarPowerW: 0, alternatorActive: false, alternatorPowerW: 0 },
-              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: false }
-            }
-          };
-        case 'low_battery': {
-          const bats = [...prev.electrical.batteries] as ElectricalState['batteries'];
-          bats[0] = { ...bats[0], socPercent: 10 };
-          bats[1] = { ...bats[1], socPercent: 11 };
-          return {
-            ...prev,
-            electrical: {
-              ...prev.electrical,
-              batteries: bats,
-              renogyDcDc: { ...prev.electrical.renogyDcDc, solarPowerW: 0, alternatorActive: false, alternatorPowerW: 0 },
-              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: false }
-            }
-          };
-        }
-        case 'imbalance': {
-          const bats = [...prev.electrical.batteries] as ElectricalState['batteries'];
-          bats[0] = { ...bats[0], socPercent: 43 };
-          bats[1] = { ...bats[1], socPercent: 96 };
-          return {
-            ...prev,
-            electrical: { ...prev.electrical, batteries: bats }
-          };
-        }
-        case 'geofence_breach':
-          return {
-            ...prev,
-            location: {
-              ...prev.location,
-              lat: Number((prev.location.geofence.anchorLat + 0.005).toFixed(6)),
-              lng: Number((prev.location.geofence.anchorLng + 0.004).toFixed(6)),
-              speedKmh: 38,
-              statusLabel: 'Em Movimento',
-              geofence: { ...prev.location.geofence, enabled: true }
-            }
-          };
-        case 'toggle_offline':
-          return {
-            ...prev,
-            connection: {
-              ...prev.connection,
-              status: prev.connection.status === 'offline' ? 'connected' : 'offline',
-              lastUpdatedAt: prev.connection.status === 'offline' ? Date.now() : Date.now() - 20_000
-            }
-          };
-        case 'normal': {
-          const bats = [...prev.electrical.batteries] as ElectricalState['batteries'];
-          bats[0] = { ...bats[0], socPercent: 86, temperatureC: 18.4 };
-          bats[1] = { ...bats[1], socPercent: 88, temperatureC: 18.6 };
-          return {
-            ...prev,
-            connection: { ...prev.connection, status: 'connected', lastUpdatedAt: Date.now() },
-            electrical: {
-              ...prev.electrical,
-              batteries: bats,
-              renogyDcDc: { ...prev.electrical.renogyDcDc, solarPowerW: 240, alternatorActive: false, alternatorPowerW: 0 },
-              victronCharger: { ...prev.electrical.victronCharger, shore220vConnected: false }
-            },
-            location: {
-              ...prev.location,
-              lat: prev.location.geofence.anchorLat,
-              lng: prev.location.geofence.anchorLng,
-              speedKmh: 0,
-              statusLabel: 'Em Espera'
-            }
-          };
-        }
-      }
-    });
   }
 }
