@@ -1,0 +1,103 @@
+/* ==========================================================================
+   Tokens de Design — Samsung One UI 9 (Autocaravana: Energia, Frio & Calor)
+   ========================================================================== */
+
+:root {
+  /* Tipografia (One UI Sans -> Inter / Roboto fallback) */
+  --font-oneui: "One UI Sans", "SamsungOne", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* Raios One UI 9 */
+  --radius-card: 26px;
+  --radius-subcard: 20px;
+  --radius-tile: 22px;
+  --radius-sheet: 32px;
+  --radius-pill: 9999px;
+
+  /* Dimensões táteis (ergonomia autocaravana) */
+  --touch-min: 48px;
+  --touch-primary: 56px;
+  --slider-height: 54px;
+
+  /* Cores semânticas (partilhadas entre temas) */
+  --accent-samsung: #0381FE;
+  --semantic-cold: #38BDF8;
+  --semantic-cold-strong: #0284C7;
+  --semantic-heat: #FF6B2B;
+  --semantic-heat-strong: #EA580C;
+  --semantic-solar: #22C55E;
+  --semantic-warn: #FBBF24;
+  --semantic-danger: #EF4444;
+
+  /* Animação fluida One UI */
+  --ease-oneui: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 160ms;
+  --dur-normal: 260ms;
+}
+
+/* Modo Escuro OLED (Padrão Autocaravana) */
+:root,
+[data-theme="dark"] {
+  --bg-base: #000000;
+  --bg-surface: #17171A;
+  --bg-surface-elevated: #222226;
+  --bg-surface-pressed: #2C2C32;
+
+  /* Efeito Glass translúcido One UI 9 */
+  --glass-bg: rgba(28, 28, 32, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.10);
+  --glass-blur: blur(24px) saturate(160%);
+
+  --text-primary: #FAFAFC;
+  --text-secondary: #9C9CA6;
+  --text-muted: #6E6E78;
+  --divider: rgba(255, 255, 255, 0.08);
+  --slider-track: rgba(255, 255, 255, 0.12);
+}
+
+/* Modo Claro Suave */
+[data-theme="light"] {
+  --bg-base: #F6F6F8;
+  --bg-surface: #FFFFFF;
+  --bg-surface-elevated: #EFEFF4;
+  --bg-surface-pressed: #E5E5EC;
+
+  --glass-bg: rgba(255, 255, 255, 0.76);
+  --glass-border: rgba(17, 17, 20, 0.08);
+  --glass-blur: blur(24px) saturate(150%);
+
+  --text-primary: #111114;
+  --text-secondary: #5C5C66;
+  --text-muted: #8A8A96;
+  --divider: rgba(17, 17, 20, 0.08);
+  --slider-track: rgba(17, 17, 20, 0.09);
+}
+
+/* Modo Dormir / Ecrã Noturno Ultra-Suave */
+[data-theme="night-sleep"] {
+  --bg-base: #000000;
+  --bg-surface: #0C0A09;
+  --bg-surface-elevated: #161210;
+  --glass-bg: rgba(16, 12, 10, 0.85);
+  --glass-border: rgba(255, 160, 100, 0.12);
+  --text-primary: #E7CFC0;
+  --text-secondary: #8C7568;
+  --accent-samsung: #D97742;
+}
+
+/* Utilitários base */
+.oneui-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.oneui-glass {
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+}
+
+.oneui-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-card);
+  padding: 20px;
+}

@@ -1,0 +1,18 @@
+node_modules/
+dist/
+dist-release/
+.env
+.env.*
+!.env.example
+
+# Android / Keystores (NUNCA commitar chaves!)
+*.jks
+*.keystore
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+
+# Logs / OS
+*.log
+.DS_Store

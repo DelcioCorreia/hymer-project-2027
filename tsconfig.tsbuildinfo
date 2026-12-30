@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/BottomSheet.tsx","./src/components/PillSlider.tsx","./src/core/controller.test.ts","./src/core/controller.ts","./src/core/mockAdapter.ts","./src/core/types.ts","./src/core/updater.ts"],"version":"5.9.3"}

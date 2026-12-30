@@ -1,0 +1,656 @@
+/* ==========================================================================
+   Hymer Project 2027 — Design System Samsung One UI 9 (Android 17)
+   ========================================================================== */
+
+:root {
+  --font-oneui: "One UI Sans", "SamsungOne", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --radius-card: 26px;
+  --radius-subcard: 20px;
+  --radius-tile: 22px;
+  --radius-sheet: 32px;
+  --radius-pill: 9999px;
+
+  --touch-min: 48px;
+  --touch-primary: 56px;
+  --slider-height: 56px;
+
+  --accent-samsung: #0381fe;
+  --semantic-cold: #38bdf8;
+  --semantic-cold-strong: #0284c7;
+  --semantic-heat: #ff6b2b;
+  --semantic-heat-strong: #ea580c;
+  --semantic-solar: #22c55e;
+  --semantic-warn: #fbbf24;
+  --semantic-danger: #ef4444;
+
+  --ease-oneui: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 160ms;
+  --dur-normal: 260ms;
+}
+
+:root,
+[data-theme="dark"] {
+  --bg-base: #000000;
+  --bg-surface: #17171a;
+  --bg-surface-elevated: #222226;
+  --bg-surface-pressed: #2c2c32;
+  --glass-bg: rgba(24, 24, 28, 0.76);
+  --glass-border: rgba(255, 255, 255, 0.11);
+  --glass-blur: blur(24px) saturate(160%);
+  --text-primary: #fafafc;
+  --text-secondary: #9c9ca6;
+  --text-muted: #6e6e78;
+  --divider: rgba(255, 255, 255, 0.08);
+  --slider-track: rgba(255, 255, 255, 0.11);
+}
+
+[data-theme="light"] {
+  --bg-base: #f6f6f8;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #efeff4;
+  --bg-surface-pressed: #e5e5ec;
+  --glass-bg: rgba(255, 255, 255, 0.8);
+  --glass-border: rgba(17, 17, 20, 0.08);
+  --glass-blur: blur(24px) saturate(150%);
+  --text-primary: #111114;
+  --text-secondary: #5c5c66;
+  --text-muted: #8a8a96;
+  --divider: rgba(17, 17, 20, 0.08);
+  --slider-track: rgba(17, 17, 20, 0.09);
+}
+
+[data-theme="night-sleep"] {
+  --bg-base: #000000;
+  --bg-surface: #0d0a08;
+  --bg-surface-elevated: #17120e;
+  --bg-surface-pressed: #231b15;
+  --glass-bg: rgba(18, 13, 10, 0.86);
+  --glass-border: rgba(255, 165, 110, 0.14);
+  --glass-blur: blur(20px) saturate(120%);
+  --text-primary: #e7cfc0;
+  --text-secondary: #9a8070;
+  --text-muted: #6b564a;
+  --divider: rgba(255, 165, 110, 0.09);
+  --slider-track: rgba(255, 165, 110, 0.12);
+  --accent-samsung: #d97742;
+  --semantic-cold: #7ca8c4;
+  --semantic-heat: #d97742;
+  --semantic-solar: #6fa37b;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-oneui);
+  -webkit-font-smoothing: antialiased;
+}
+
+.oneui-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Layout principal adaptativo (Telemóvel retrato -> Tablet paisagem) */
+.app-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-base);
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
+.main-content {
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 16px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Viewing Area One UI 9 (topo limpo e respirável) */
+.viewing-header {
+  padding: 20px 6px 8px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.viewing-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.viewing-eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.viewing-title {
+  margin: 0;
+  font-size: clamp(26px, 4.5vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.header-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--bg-surface);
+  border: 1px solid var(--divider);
+  color: var(--text-primary);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--semantic-solar);
+}
+
+.status-dot.offline {
+  background: var(--semantic-danger);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-oneui), background var(--dur-fast);
+}
+
+.icon-btn:active {
+  transform: scale(0.94);
+  background: var(--bg-surface-pressed);
+}
+
+/* Cartões One UI 9 */
+.oneui-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-card);
+  padding: 20px;
+  border: 1px solid var(--divider);
+}
+
+.oneui-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.card-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-surface-elevated);
+  color: var(--accent-samsung);
+}
+
+.card-icon.cold {
+  color: var(--semantic-cold);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.card-icon.heat {
+  color: var(--semantic-heat);
+  background: rgba(255, 107, 43, 0.14);
+}
+
+.card-icon.solar {
+  color: var(--semantic-solar);
+  background: rgba(34, 197, 94, 0.14);
+}
+
+.card-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.card-subtitle {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* Cartão Now Brief */
+.now-brief {
+  background: linear-gradient(135deg, rgba(3, 129, 254, 0.18), rgba(56, 189, 248, 0.08) 50%, rgba(255, 107, 43, 0.12));
+  border: 1px solid var(--glass-border);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-radius: var(--radius-card);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.now-brief-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.metric-chip {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-subcard);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metric-chip-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.metric-chip-val {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+/* Grelhas responsivas */
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+.grid-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* Botões e switches One UI 9 */
+.oneui-switch {
+  min-width: 60px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  border: none;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-surface-elevated);
+  cursor: pointer;
+  transition: background var(--dur-normal) var(--ease-oneui);
+}
+
+.oneui-switch[aria-checked="true"] {
+  background: var(--accent-samsung);
+}
+
+.oneui-switch.cold[aria-checked="true"] {
+  background: var(--semantic-cold-strong);
+}
+
+.oneui-switch.heat[aria-checked="true"] {
+  background: var(--semantic-heat);
+}
+
+.oneui-switch-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform var(--dur-normal) var(--ease-oneui);
+}
+
+.oneui-switch[aria-checked="true"] .oneui-switch-thumb {
+  transform: translateX(24px);
+}
+
+/* Quick Panel Tile */
+.quick-tile {
+  min-height: 76px;
+  border-radius: var(--radius-tile);
+  border: 1px solid var(--divider);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: transform var(--dur-fast) var(--ease-oneui), background var(--dur-normal), border-color var(--dur-normal);
+}
+
+.quick-tile:active {
+  transform: scale(0.97);
+}
+
+.quick-tile.active {
+  background: var(--accent-samsung);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.quick-tile.active.cold {
+  background: var(--semantic-cold-strong);
+}
+
+.quick-tile.active.heat {
+  background: var(--semantic-heat);
+}
+
+.quick-tile.active.solar {
+  background: #15803d;
+}
+
+.quick-tile-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.quick-tile-sub {
+  font-size: 12px;
+  opacity: 0.82;
+}
+
+/* Segmento de opções (pílulas) */
+.segmented-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.seg-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--dur-fast) var(--ease-oneui);
+}
+
+.seg-btn.active {
+  background: var(--accent-samsung);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.seg-btn.active.cold {
+  background: var(--semantic-cold-strong);
+}
+
+.seg-btn.active.heat {
+  background: var(--semantic-heat);
+}
+
+/* Slider Pílula Grosso — Assinatura One UI 9 */
+.pill-slider {
+  position: relative;
+  width: 100%;
+  height: var(--slider-height);
+  border-radius: var(--radius-pill);
+  background: var(--slider-track);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+}
+
+.pill-slider-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: var(--radius-pill);
+  transition: width 80ms linear;
+}
+
+.pill-slider-content {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  font-weight: 700;
+}
+
+.pill-slider-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.pill-slider-value {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Alertas */
+.alert-banner {
+  border-radius: var(--radius-subcard);
+  padding: 14px 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  border: 1px solid transparent;
+}
+
+.alert-banner.warning {
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: var(--text-primary);
+}
+
+.alert-banner.critical {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: var(--text-primary);
+}
+
+.alert-banner.info {
+  background: rgba(3, 129, 254, 0.14);
+  border-color: rgba(3, 129, 254, 0.35);
+}
+
+/* Barra de Navegação Flutuante Liquid Glass (Mobile) */
+.floating-nav {
+  position: fixed;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(calc(100% - 28px), 440px);
+  height: 68px;
+  padding: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  z-index: 40;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+}
+
+.nav-item {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-pill);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--dur-fast) var(--ease-oneui);
+}
+
+.nav-item.active {
+  background: var(--accent-samsung);
+  color: #ffffff;
+}
+
+/* Bottom Sheet One UI 9 */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+  z-index: 60;
+}
+
+.sheet-panel {
+  width: 100%;
+  max-width: 480px;
+  background: var(--bg-surface);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sheet);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sheet-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.oneui-btn {
+  min-height: 52px;
+  border-radius: var(--radius-pill);
+  border: none;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 20px;
+}
+
+.oneui-btn.secondary {
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+}
+
+.oneui-btn.primary {
+  background: var(--accent-samsung);
+  color: #ffffff;
+}
+
+.oneui-btn.danger {
+  background: var(--semantic-danger);
+  color: #ffffff;
+}
+
+/* Toast discreto */
+.toast-pill {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  max-width: min(92vw, 520px);
+  padding: 12px 18px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+/* Tablet Paisagem / Ecrã de Parede na Autocaravana */
+@media (min-width: 840px) {
+  .app-shell {
+    flex-direction: row;
+    padding-bottom: 0;
+  }
+
+  .floating-nav {
+    position: sticky;
+    top: 16px;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    width: 96px;
+    height: calc(100dvh - 32px);
+    margin: 16px 0 16px 16px;
+    border-radius: 30px;
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(4, 72px);
+    align-content: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .grid-tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
