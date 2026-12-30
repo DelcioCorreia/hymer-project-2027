@@ -1,4 +1,4 @@
-name: Build e Release APK Produção
+name: Build e Release APK + OTA Produção
 
 on:
   push:
@@ -9,6 +9,10 @@ on:
       - 'docs/**'
       - 'prompts/**'
   workflow_dispatch:
+
+concurrency:
+  group: release-apk-main
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -39,8 +43,8 @@ jobs:
       - name: Calcular versão de produção
         id: version
         run: |
-          VERSION_CODE="${GITHUB_RUN_NUMBER}"
-          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
+          VERSION_NAME="1.0.${VERSION_CODE}"
           echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION_NAME}" >> "$GITHUB_OUTPUT"
@@ -54,10 +58,12 @@ jobs:
           npm ci
           npm test
           npm run build
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
           npx cap sync android
+
+      - name: Empacotar bundle OTA (web-bundle.zip)
+        run: |
+          mkdir -p dist-release
+          (cd dist && zip -r ../dist-release/web-bundle.zip .)
 
       - name: Descodificar Keystore de assinatura (se configurada nos Secrets)
         id: signing
@@ -88,14 +94,13 @@ jobs:
             ./gradlew assembleDebug
           fi
 
-      - name: Preparar APK e manifesto latest.json
+      - name: Preparar APK, OTA Bundle e manifesto latest.json
         env:
           VERSION_CODE: ${{ steps.version.outputs.code }}
           VERSION_NAME: ${{ steps.version.outputs.name }}
           REPO: ${{ github.repository }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          mkdir -p dist-release
           if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk dist-release/hymer-project-2027.apk
           else
@@ -106,6 +111,7 @@ jobs:
           jq -n \
             --argjson versionCode "$VERSION_CODE" \
             --arg versionName "$VERSION_NAME" \
+            --arg bundleUrl "https://github.com/${REPO}/releases/latest/download/web-bundle.zip" \
             --arg apkUrl "https://github.com/${REPO}/releases/latest/download/hymer-project-2027.apk" \
             --arg sha256 "$SHA256" \
             --arg publishedAt "$PUBLISHED_AT" \
@@ -113,6 +119,7 @@ jobs:
             '{
               versionCode: $versionCode,
               versionName: $versionName,
+              bundleUrl: $bundleUrl,
               apkUrl: $apkUrl,
               sha256: $sha256,
               publishedAt: $publishedAt,
@@ -129,4 +136,5 @@ jobs:
           generate_release_notes: true
           files: |
             dist-release/hymer-project-2027.apk
+            dist-release/web-bundle.zip
             dist-release/latest.json

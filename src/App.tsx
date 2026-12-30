@@ -31,10 +31,11 @@ import {
 } from 'lucide-react';
 import { BottomSheet } from './components/BottomSheet';
 import { PillSlider } from './components/PillSlider';
+import { isNativeBleAvailable, scanRealBleDevices, type DiscoveredBleDevice } from './adapters/bleManager';
 import { CamperController } from './core/controller';
 import { MockAdapter } from './core/mockAdapter';
 import type { AlpicoolMode, BatteryProtectLevel, CamperState, CommandResult, ThemeMode } from './core/types';
-import { checkForApkUpdate, getAppVersionInfo, type UpdateCheckResult } from './core/updater';
+import { checkForApkUpdate, getAppVersionInfo, notifyOtaReady, type UpdateCheckResult } from './core/updater';
 
 type ModuleId = 'home' | 'electrical' | 'cooling' | 'heating' | 'location' | 'connections';
 
@@ -71,6 +72,7 @@ export const App: React.FC = () => {
   const [pajEmailInput, setPajEmailInput] = useState('campertwins@hymer.pt');
   const [pajPassInput, setPajPassInput] = useState('');
   const [scanningBle, setScanningBle] = useState(false);
+  const [discoveredBle, setDiscoveredBle] = useState<DiscoveredBleDevice[]>([]);
   const [locatingGps, setLocatingGps] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -78,6 +80,7 @@ export const App: React.FC = () => {
   const appVersion = useMemo(() => getAppVersionInfo(), []);
 
   useEffect(() => {
+    void notifyOtaReady();
     const unsub = controller.subscribe(setState);
     controller.start();
     return () => {
@@ -119,18 +122,20 @@ export const App: React.FC = () => {
     if (res.notice) showNotice(res.notice);
   };
 
-  const runUpdateCheck = async () => {
+  const runUpdateCheck = async (autoApplyOta = true) => {
     setCheckingUpdate(true);
-    const res = await checkForApkUpdate();
+    const res = await checkForApkUpdate({ autoApplyOta });
     setUpdateInfo(res);
     setCheckingUpdate(false);
-    if (res.status === 'update_available' && res.remote) {
+    if (res.status === 'ota_applied' && res.remote) {
+      showNotice(`Atualização OTA v${res.remote.versionName} aplicada automaticamente!`);
+    } else if (res.status === 'update_available' && res.remote) {
       showNotice(`Nova versão v${res.remote.versionName} disponível!`);
     }
   };
 
   useEffect(() => {
-    void runUpdateCheck();
+    void runUpdateCheck(true);
   }, []);
 
   const cycleTheme = () => {
@@ -173,13 +178,29 @@ export const App: React.FC = () => {
     }
   };
 
-  const triggerBleScan = () => {
+  const triggerBleScan = async () => {
     setScanningBle(true);
-    showNotice('A procurar dispositivos Bluetooth (Redodo, Renogy BT-2, Victron, Alpicool, VEVOR)...');
+    if (isNativeBleAvailable()) {
+      showNotice('A procurar dispositivos Bluetooth BLE reais à volta da Hymer...');
+      try {
+        const list = await scanRealBleDevices(5000);
+        setDiscoveredBle(list);
+        showNotice(`Procura BLE concluída: ${list.length} dispositivo(s) encontrado(s).`);
+      } catch (err) {
+        showNotice(
+          `Erro Bluetooth: ${err instanceof Error ? err.message : 'verifica se o Bluetooth e permissões estão ativos.'}`
+        );
+      } finally {
+        setScanningBle(false);
+      }
+      return;
+    }
+
+    showNotice('Modo Simulador: a procurar dispositivos virtuais (instala a APK para BLE real)...');
     setTimeout(() => {
       setScanningBle(false);
-      showNotice('Procura Bluetooth concluída: 8 equipamentos detetados.');
-    }, 1500);
+      showNotice('Procura simulada concluída: 8 equipamentos detetados.');
+    }, 1200);
   };
 
   const { electrical, cooling, heating, location, connectionsConfig, alerts } = state;
@@ -1330,6 +1351,22 @@ export const App: React.FC = () => {
                   Bluetooth Real (APK)
                 </button>
               </div>
+
+              {discoveredBle.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span className="metric-chip-label">Dispositivos BLE detetados agora ({discoveredBle.length})</span>
+                  {discoveredBle.slice(0, 6).map((d) => (
+                    <div key={d.deviceId} className="stop-row">
+                      <div>
+                        <strong style={{ display: 'block', fontSize: 13 }}>{d.name}</strong>
+                        <span className="oneui-num" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                          {d.deviceId} · {d.rssi} dBm
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {connectionsConfig.devices.map((dev) => (

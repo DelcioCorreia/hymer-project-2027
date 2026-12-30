@@ -1,6 +1,10 @@
+import { Capacitor } from '@capacitor/core';
+import { CapacitorUpdater } from '@capgo/capacitor-updater';
+
 export interface ReleaseManifest {
   versionCode: number;
   versionName: string;
+  bundleUrl?: string;
   apkUrl: string;
   sha256: string;
   publishedAt: string;
@@ -8,7 +12,7 @@ export interface ReleaseManifest {
 }
 
 export interface UpdateCheckResult {
-  status: 'up_to_date' | 'update_available' | 'error';
+  status: 'up_to_date' | 'update_available' | 'ota_applied' | 'error';
   currentVersionCode: number;
   currentVersionName: string;
   remote?: ReleaseManifest;
@@ -16,15 +20,33 @@ export interface UpdateCheckResult {
 }
 
 const DEFAULT_REPO = 'DelcioCorreia/hymer-project-2027';
+const OTA_VERSION_STORAGE_KEY = 'hymer_ota_version_code';
 
 export function getAppVersionInfo() {
-  const code = Number(import.meta.env.VITE_APP_VERSION_CODE ?? 1);
-  const name = String(import.meta.env.VITE_APP_VERSION_NAME ?? '1.0.0-dev');
+  const embeddedCode = Number(import.meta.env.VITE_APP_VERSION_CODE ?? 1);
+  const storedOtaCode = Number(
+    typeof window !== 'undefined' ? window.localStorage.getItem(OTA_VERSION_STORAGE_KEY) ?? 0 : 0
+  );
+  const versionCode = Math.max(Number.isFinite(embeddedCode) ? embeddedCode : 1, storedOtaCode);
+  const versionName = String(import.meta.env.VITE_APP_VERSION_NAME ?? '1.0.1');
   const repo = String(import.meta.env.VITE_GITHUB_REPO ?? DEFAULT_REPO);
-  return { versionCode: Number.isFinite(code) ? code : 1, versionName: name, repo };
+  return { versionCode, versionName, repo };
 }
 
-export async function checkForApkUpdate(): Promise<UpdateCheckResult> {
+/**
+ * Deve ser chamado logo no arranque da app para confirmar ao CapacitorUpdater
+ * que o bundle atual iniciou sem erros (caso contrário faz rollback automático).
+ */
+export async function notifyOtaReady(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await CapacitorUpdater.notifyAppReady();
+  } catch {
+    // Ignorar fora do ambiente nativo
+  }
+}
+
+export async function checkForApkUpdate(options?: { autoApplyOta?: boolean }): Promise<UpdateCheckResult> {
   const { versionCode, versionName, repo } = getAppVersionInfo();
   const manifestUrl = `https://github.com/${repo}/releases/latest/download/latest.json`;
 
@@ -37,13 +59,39 @@ export async function checkForApkUpdate(): Promise<UpdateCheckResult> {
         currentVersionName: versionName,
         errorMessage:
           response.status === 404
-            ? 'Ainda não existe nenhuma Release APK publicada neste repositório.'
+            ? 'Ainda não existe nenhuma Release publicada neste repositório.'
             : `Erro HTTP ${response.status} ao consultar atualizações.`
       };
     }
 
     const remote = (await response.json()) as ReleaseManifest;
     if (remote.versionCode > versionCode) {
+      // Se estivermos na APK Android e houver bundle OTA, descarrega e aplica automaticamente sem reinstalar APK!
+      if (options?.autoApplyOta && Capacitor.isNativePlatform() && remote.bundleUrl) {
+        try {
+          const bundle = await CapacitorUpdater.download({
+            url: remote.bundleUrl,
+            version: remote.versionName
+          });
+          window.localStorage.setItem(OTA_VERSION_STORAGE_KEY, String(remote.versionCode));
+          await CapacitorUpdater.set(bundle);
+          return {
+            status: 'ota_applied',
+            currentVersionCode: remote.versionCode,
+            currentVersionName: remote.versionName,
+            remote
+          };
+        } catch (err) {
+          return {
+            status: 'update_available',
+            currentVersionCode: versionCode,
+            currentVersionName: versionName,
+            remote,
+            errorMessage: err instanceof Error ? err.message : 'Falha ao aplicar OTA; usa o link da APK.'
+          };
+        }
+      }
+
       return {
         status: 'update_available',
         currentVersionCode: versionCode,

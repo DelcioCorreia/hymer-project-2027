@@ -7,6 +7,13 @@ const config: CapacitorConfig = {
   android: {
     backgroundColor: '#000000',
     allowMixedContent: true
+  },
+  plugins: {
+    CapacitorUpdater: {
+      // Modo self-hosted 100% controlado pelo nosso código via GitHub Releases (gratuito)
+      autoUpdate: false,
+      resetWhenUpdate: true
+    }
   }
 };
 
