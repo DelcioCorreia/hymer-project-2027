@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
 export interface ReleaseManifest {
@@ -34,8 +34,8 @@ export function getAppVersionInfo() {
 }
 
 /**
- * Deve ser chamado logo no arranque da app para confirmar ao CapacitorUpdater
- * que o bundle atual iniciou sem erros (caso contrário faz rollback automático).
+ * Confirma ao CapacitorUpdater que o bundle atual arrancou com sucesso
+ * (caso contrário faz rollback automático para a versão anterior).
  */
 export async function notifyOtaReady(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
@@ -46,27 +46,51 @@ export async function notifyOtaReady(): Promise<void> {
   }
 }
 
+async function fetchManifestJson(url: string): Promise<{ status: number; data: ReleaseManifest | null }> {
+  if (Capacitor.isNativePlatform()) {
+    const res = await CapacitorHttp.get({
+      url,
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-cache'
+      },
+      connectTimeout: 12000,
+      readTimeout: 12000
+    });
+    if (res.status < 200 || res.status >= 300) {
+      return { status: res.status, data: null };
+    }
+    const parsed = typeof res.data === 'string' ? (JSON.parse(res.data) as ReleaseManifest) : (res.data as ReleaseManifest);
+    return { status: res.status, data: parsed };
+  }
+
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) {
+    return { status: response.status, data: null };
+  }
+  const parsed = (await response.json()) as ReleaseManifest;
+  return { status: response.status, data: parsed };
+}
+
 export async function checkForApkUpdate(options?: { autoApplyOta?: boolean }): Promise<UpdateCheckResult> {
   const { versionCode, versionName, repo } = getAppVersionInfo();
-  const manifestUrl = `https://github.com/${repo}/releases/latest/download/latest.json`;
+  const manifestUrl = `https://github.com/${repo}/releases/latest/download/latest.json?t=${Date.now()}`;
 
   try {
-    const response = await fetch(manifestUrl, { cache: 'no-store' });
-    if (!response.ok) {
+    const { status, data: remote } = await fetchManifestJson(manifestUrl);
+    if (!remote) {
       return {
         status: 'error',
         currentVersionCode: versionCode,
         currentVersionName: versionName,
         errorMessage:
-          response.status === 404
+          status === 404
             ? 'Ainda não existe nenhuma Release publicada neste repositório.'
-            : `Erro HTTP ${response.status} ao consultar atualizações.`
+            : `Erro HTTP ${status} ao consultar atualizações no GitHub.`
       };
     }
 
-    const remote = (await response.json()) as ReleaseManifest;
     if (remote.versionCode > versionCode) {
-      // Se estivermos na APK Android e houver bundle OTA, descarrega e aplica automaticamente sem reinstalar APK!
       if (options?.autoApplyOta && Capacitor.isNativePlatform() && remote.bundleUrl) {
         try {
           const bundle = await CapacitorUpdater.download({
@@ -106,12 +130,15 @@ export async function checkForApkUpdate(options?: { autoApplyOta?: boolean }): P
       currentVersionName: versionName,
       remote
     };
-  } catch {
+  } catch (err) {
     return {
       status: 'error',
       currentVersionCode: versionCode,
       currentVersionName: versionName,
-      errorMessage: 'Sem ligação à internet para verificar atualizações no GitHub.'
+      errorMessage:
+        err instanceof Error
+          ? `Falha ao verificar atualizações: ${err.message}`
+          : 'Sem ligação à internet para verificar atualizações no GitHub.'
     };
   }
 }
