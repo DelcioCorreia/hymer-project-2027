@@ -289,6 +289,46 @@ export class CamperController {
     }));
   }
 
+  applyPajLiveSnapshot(data: {
+    deviceName: string;
+    deviceModel: string;
+    lat: number;
+    lng: number;
+    speedKmh: number;
+    altitudeM: number;
+    headingDeg: number;
+    trackerBatteryV?: number;
+    lastFixAt: number;
+    statusLabel: 'Em Espera' | 'Em Movimento';
+    alarms: CamperState['location']['alarms'];
+  }): void {
+    const fixDate = new Date(data.lastFixAt);
+    const timeStr = `${String(fixDate.getHours()).padStart(2, '0')}:${String(fixDate.getMinutes()).padStart(2, '0')}`;
+
+    this.adapter.applyPatch((prev) => ({
+      ...prev,
+      location: {
+        ...prev.location,
+        deviceName: data.deviceName,
+        deviceModel: data.deviceModel,
+        pajConnected: true,
+        statusLabel: data.statusLabel,
+        lat: Number(data.lat.toFixed(6)),
+        lng: Number(data.lng.toFixed(6)),
+        speedKmh: data.speedKmh,
+        altitudeM: data.altitudeM,
+        headingDeg: data.headingDeg,
+        trackerBatteryV: data.trackerBatteryV ?? prev.location.trackerBatteryV,
+        addressLine: `PAJ GPS Ao Vivo (${data.lat.toFixed(5)}, ${data.lng.toFixed(5)})`,
+        postalCity: `Último sinal às ${timeStr}`,
+        country: 'PAJ Portal API',
+        parkedSinceLabel: data.statusLabel === 'Em Movimento' ? `Em viagem a ${data.speedKmh} km/h` : `Atualizado às ${timeStr}`,
+        lastFixAt: data.lastFixAt,
+        alarms: data.alarms.length > 0 ? data.alarms : prev.location.alarms
+      }
+    }));
+  }
+
   setConnectionMode(mode: 'simulator' | 'ble_live'): void {
     this.adapter.applyPatch((prev) => ({
       ...prev,

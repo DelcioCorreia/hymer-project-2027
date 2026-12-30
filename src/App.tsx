@@ -32,6 +32,13 @@ import {
 import { BottomSheet } from './components/BottomSheet';
 import { PillSlider } from './components/PillSlider';
 import { isNativeBleAvailable, scanRealBleDevices, type DiscoveredBleDevice } from './adapters/bleManager';
+import {
+  clearPajSession,
+  fetchPajLiveSnapshot,
+  loadPajSession,
+  loginPajPortal,
+  type PajSession
+} from './adapters/pajClient';
 import { CamperController } from './core/controller';
 import { MockAdapter } from './core/mockAdapter';
 import type { AlpicoolMode, BatteryProtectLevel, CamperState, CommandResult, ThemeMode } from './core/types';
@@ -69,8 +76,11 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
   const [sheet, setSheet] = useState<PendingSheet | null>(null);
   const [stopNameInput, setStopNameInput] = useState('');
-  const [pajEmailInput, setPajEmailInput] = useState('campertwins@hymer.pt');
+  const [pajSession, setPajSession] = useState<PajSession | null>(() => loadPajSession());
+  const [pajEmailInput, setPajEmailInput] = useState(() => loadPajSession()?.email ?? '');
   const [pajPassInput, setPajPassInput] = useState('');
+  const [pajLoading, setPajLoading] = useState(false);
+  const [pajError, setPajError] = useState<string | null>(null);
   const [scanningBle, setScanningBle] = useState(false);
   const [discoveredBle, setDiscoveredBle] = useState<DiscoveredBleDevice[]>([]);
   const [locatingGps, setLocatingGps] = useState(false);
@@ -88,6 +98,37 @@ export const App: React.FC = () => {
       controller.stop();
     };
   }, [controller]);
+
+  const syncPajNow = async (sessionToUse: PajSession, silent = false) => {
+    setPajLoading(true);
+    setPajError(null);
+    try {
+      const { session: updatedSession, snapshot } = await fetchPajLiveSnapshot(sessionToUse);
+      setPajSession(updatedSession);
+      controller.setPajLogin(updatedSession.email, true);
+      controller.applyPajLiveSnapshot(snapshot);
+      if (!silent) {
+        showNotice(`PAJ GPS sincronizado: ${snapshot.deviceName}`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao sincronizar com o PAJ Portal.';
+      setPajError(msg);
+      if (!silent) showNotice(msg);
+    } finally {
+      setPajLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!pajSession) return;
+    controller.setPajLogin(pajSession.email, true);
+    void syncPajNow(pajSession, true);
+    const id = setInterval(() => {
+      const latest = loadPajSession();
+      if (latest) void syncPajNow(latest, true);
+    }, 30_000);
+    return () => clearInterval(id);
+  }, [pajSession?.token]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -1401,7 +1442,9 @@ export const App: React.FC = () => {
                   <div>
                     <h2 className="card-title">Login PAJ GPS Portal</h2>
                     <p className="card-subtitle">
-                      Estado: {connectionsConfig.pajPortalLoggedIn ? 'Sessão ativa (Vehicle Finder 4G 2.0)' : 'Desligado'}
+                      {pajSession
+                        ? `Ligado como ${pajSession.email}${pajSession.deviceName ? ` · ${pajSession.deviceName}` : ''}`
+                        : 'Usa o mesmo email e palavra-passe do v2.finder-portal.com'}
                     </p>
                   </div>
                 </div>
@@ -1419,29 +1462,59 @@ export const App: React.FC = () => {
                   value={pajPassInput}
                   onChange={(e) => setPajPassInput(e.target.value)}
                 />
+                {pajError && (
+                  <div className="alert-banner critical" role="alert" style={{ padding: '10px 14px' }}>
+                    <span style={{ fontSize: 13 }}>{pajError}</span>
+                  </div>
+                )}
                 <div className="segmented-row">
                   <button
                     type="button"
                     className="seg-btn active"
-                    onClick={() => {
-                      controller.setPajLogin(pajEmailInput, true);
-                      setPajPassInput('');
-                      showNotice('Conta PAJ Portal ligada com sucesso.');
+                    disabled={pajLoading}
+                    onClick={async () => {
+                      setPajLoading(true);
+                      setPajError(null);
+                      try {
+                        const session = await loginPajPortal(pajEmailInput, pajPassInput);
+                        setPajPassInput('');
+                        setPajSession(session);
+                        await syncPajNow(session, false);
+                      } catch (err) {
+                        const msg = err instanceof Error ? err.message : 'Falha na autenticação PAJ Portal.';
+                        setPajError(msg);
+                        showNotice(msg);
+                      } finally {
+                        setPajLoading(false);
+                      }
                     }}
                   >
-                    Ligar PAJ Portal
+                    {pajLoading ? 'A ligar ao PAJ...' : 'Ligar PAJ Portal'}
                   </button>
-                  {connectionsConfig.pajPortalLoggedIn && (
-                    <button
-                      type="button"
-                      className="seg-btn"
-                      onClick={() => {
-                        controller.setPajLogin('', false);
-                        showNotice('Sessão PAJ Portal terminada.');
-                      }}
-                    >
-                      Terminar Sessão
-                    </button>
+                  {pajSession && (
+                    <>
+                      <button
+                        type="button"
+                        className="seg-btn"
+                        disabled={pajLoading}
+                        onClick={() => void syncPajNow(pajSession, false)}
+                      >
+                        Atualizar GPS
+                      </button>
+                      <button
+                        type="button"
+                        className="seg-btn"
+                        onClick={() => {
+                          clearPajSession();
+                          setPajSession(null);
+                          setPajError(null);
+                          controller.setPajLogin('', false);
+                          showNotice('Sessão PAJ Portal terminada.');
+                        }}
+                      >
+                        Terminar Sessão
+                      </button>
+                    </>
                   )}
                 </div>
               </section>

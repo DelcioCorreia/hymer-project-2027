@@ -224,7 +224,7 @@ export function createInitialCamperState(now = Date.now()): CamperState {
       locationPermissionGranted: true,
       installApkPermissionGranted: true,
       pajPortalEmail: '',
-      pajPortalLoggedIn: true,
+      pajPortalLoggedIn: false,
       devices: [
         {
           id: 'redodo-1',
